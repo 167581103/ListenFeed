@@ -1,0 +1,10 @@
+{
+  "template_id": "read",
+  "version": 1,
+  "renderer": "read",
+  "binds": {
+    "title": "title",
+    "blocks": "blocks",
+    "notes": "notes"
+  }
+}

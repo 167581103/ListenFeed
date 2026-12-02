@@ -24,35 +24,37 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│ 1. FeedStream (流调度层)                                              │
-│    拉取 CDN JSON 流 (latest.json + page-NNNNN.json) · 去重选片 · 预取 │
+│ 1. FeedStream                                                         │
+│    拉取 CDN JSON 流 · 去重选片                                        │
 └──────────────────────────────────┬───────────────────────────────────┘
                                    ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│ 2. FeedEntityShell (单条 Feed 实体容器 · 100svh)                      │
-│    • Viewport Safe Frame (Zone A 顶栏 / B 媒体锚点 / C 舞台 / D 底栏) │
-│    • Horizontal Deck (Primary [0] 主卡 ⇄ Right Drawer [+1] 伴随抽屉) │
-│    • Media Controller (统一音频状态机：连续流 / 单句区间锁 / 完整回听) │
+│ 2. 三区壳子                                                           │
+│    顶部 · 播放器 · 可交互区                                           │
+│    左缘向右滑打开账号与设置，和当前卡片无关                           │
 └──────────────────────────────────┬───────────────────────────────────┘
                                    ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│ 3. CardRegistry[feed_type] (动态卡片插件层)                           │
-│    按 JSON 中的 feed_type / card_type 动态渲染独立卡片组件            │
-│    single_choice | audio_story | sentence_listening | multi_choice   │
-│    question_group | shadowing | dialogue | word_order_game | ...     │
+│ 3. 卡片模板                                                           │
+│    先从 CDN 拉取模板（布局 / 渲染器 / 槽位）                          │
+│    再把卡片 JSON 里的 data 填进去                                     │
+│    前期渲染器：choice（选题）、read（阅读）                           │
 └──────────────────────────────────────────────────────────────────────┘
 ```
+
+可交互区不再拆成固定的内容区和按钮区。模板自己决定里面怎么排。
 
 ---
 
 ## 文档目录索引
 
 ### 基础架构与通用规范
-1. [01-feed-json-protocol.md](./01-feed-json-protocol.md) —— **前后端 JSON 流协议与 Neon `jsonb` 动态存储规范**（`FeedEnvelope` 信封结构、多音轨清单、伴随抽屉槽位、数据库零 DDL 扩展方案、版本兼容策略）。
-2. [02-feed-shell-and-gestures.md](./02-feed-shell-and-gestures.md) —— **Feed 实体容器、四区安全视口骨架、二维手势路由与音频状态机规范**（对标 TikTok / Duolingo / Spotify 交互范式，从结构上根治控件裁切、手势串轴、返回重播/静音问题）。
+1. [01-feed-json-protocol.md](./01-feed-json-protocol.md) —— 前后端 JSON 流与 Neon `jsonb` 扩展。卡片业务数据放在 JSON 内，不进壳子。
+2. [02-feed-shell-and-gestures.md](./02-feed-shell-and-gestures.md) —— 三区壳子：顶部、播放器、可交互区。左缘向右滑打开账号与设置。
+3. [03-card-templates.md](./03-card-templates.md) —— 模板从 CDN 拉取，数据从卡片 JSON 填入。前期是选题和阅读。
 
-### 各类型 Feed 交互设计稿与载荷契约（Per-Type Specs）
-每种 `feed_type`（及可挂载抽屉的 `card_type`）均保有独立的线框设计稿、状态流转图与 `payload` JSON 契约：
+### 以后的题型稿
+下面这些稿子描述以后可以做成模板的交互。当前壳子不给它们预留固定底栏，也不再用左右滑进出精听。前期真正实现的只有 `choice` 和 `read`，见 [03-card-templates.md](./03-card-templates.md)。
 
 | 类型标识 (`feed_type` / `card_type`) | 定位与适用场景 | 阶段 | 设计稿与协议文档 |
 | --- | --- | --- | --- |

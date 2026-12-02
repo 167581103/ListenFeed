@@ -1,38 +1,33 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useFeed } from "@/lib/use-feed";
-import { FeedCard } from "./feed-card";
+import { AccountSheet } from "./account-sheet";
+import { FeedSurface } from "./feed-surface";
 
-// How close to a snap point counts as "settled on this slide".
 const SNAP_TOLERANCE = 0.1;
+const EDGE_PX = 28;
 
 export function Feed() {
   const { entries, activeKey, ready, error, registerActive } = useFeed();
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const gestureRef = useRef<{ x: number; y: number; fromEdge: boolean } | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
 
-    // Switch the current (playing) item ONLY once scrolling has fully settled on
-    // a slide — i.e. after you've completely swiped to it and it snapped into
-    // place. Mid-scroll never switches, so the current item keeps playing until
-    // the swipe completes and the next item never starts playing partway through.
     const settle = () => {
       const height = scroller.clientHeight;
       if (!height) return;
       const index = Math.round(scroller.scrollTop / height);
-      // Ignore positions that aren't essentially snapped to a slide.
       if (Math.abs(scroller.scrollTop - index * height) > height * SNAP_TOLERANCE) return;
       const nodes = scroller.querySelectorAll<HTMLElement>("[data-key]");
       const key = nodes[index]?.dataset.key;
       if (key) registerActive(key);
     };
 
-    // Prefer the precise `scrollend` event; fall back to a debounced `scroll`
-    // for browsers without it (the snap animation itself emits scroll events, so
-    // the final settle is still captured).
     let timer: number | undefined;
     const onScroll = () => {
       if (timer) window.clearTimeout(timer);
@@ -48,6 +43,25 @@ export function Feed() {
       if (timer) window.clearTimeout(timer);
     };
   }, [entries, registerActive]);
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    gestureRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      fromEdge: event.clientX <= EDGE_PX,
+    };
+  };
+
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const start = gestureRef.current;
+    gestureRef.current = null;
+    if (!start) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.15) return;
+    if (!accountOpen && start.fromEdge && dx > 0) setAccountOpen(true);
+    if (accountOpen && dx < 0) setAccountOpen(false);
+  };
 
   if (error) {
     return (
@@ -66,12 +80,20 @@ export function Feed() {
   }
 
   return (
-    <div className="feed" ref={scrollerRef}>
-      {entries.map((entry) => (
-        <div className="slide" key={entry.key} data-key={entry.key}>
-          <FeedCard item={entry.item} isActive={entry.key === activeKey} />
-        </div>
-      ))}
+    <div className="app-frame" onPointerDown={onPointerDown} onPointerUp={onPointerUp}>
+      <AccountSheet open={accountOpen} onClose={() => setAccountOpen(false)} />
+      <div className="feed" ref={scrollerRef}>
+        {entries.map((entry) => (
+          <div className="slide" key={entry.key} data-key={entry.key}>
+            <FeedSurface
+              item={entry.item}
+              isActive={entry.key === activeKey}
+              suspended={accountOpen}
+              onOpenAccount={() => setAccountOpen(true)}
+            />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -1,5 +1,7 @@
 # 01 · 前后端 JSON 流协议与存储扩展规范 (`FeedEnvelope` v2)
 
+卡片画面不写死在壳子里。布局从 CDN 上的模板拉取，这一条的具体内容放在卡片 JSON 里。模板文件格式见 [03-card-templates.md](./03-card-templates.md)。下面的信封仍然是一条 Feed 的存储形状；`payload` 就是填进模板的那份数据。壳子只有顶部、播放器和可交互区，不再用伴随抽屉承载精听。
+
 ## 1. 设计目标
 
 1. **一条 Feed 流就是一条纯粹的 JSON 流**：前端不感知数据库表结构，只消费标准化的 `FeedEnvelope` JSON 对象流（静态分页快照 `feed/page-NNNNN.json` 或未来的个性化流接口）。
