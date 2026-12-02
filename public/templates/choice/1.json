@@ -1,0 +1,11 @@
+{
+  "template_id": "choice",
+  "version": 1,
+  "renderer": "choice",
+  "binds": {
+    "title": "title",
+    "options": "options",
+    "answerId": "answerId",
+    "revealRatio": "revealRatio"
+  }
+}

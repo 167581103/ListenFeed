@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { toCardInstance } from "../lib/card-instance";
+import type { PublishedItem } from "../lib/feed-types";
+
+function item(partial: Partial<PublishedItem>): PublishedItem {
+  return {
+    id: "sample",
+    seq: 1,
+    version: 1,
+    question: "Question",
+    options: [
+      { id: "a", label: "A" },
+      { id: "b", label: "B" },
+    ],
+    answerId: "b",
+    transcript: [],
+    durationMs: 1000,
+    audio: { webm: "/a.webm", mp3: "/a.mp3" },
+    ...partial,
+  };
+}
+
+test("quiz items use the choice template and keep answer data in the card json", () => {
+  const card = toCardInstance(item({}));
+  assert.equal(card.templateId, "choice");
+  assert.equal(card.templateVersion, 1);
+  assert.equal(card.data.title, "Question");
+  assert.equal(card.data.answerId, "b");
+  assert.equal((card.data.options as { id: string }[]).length, 2);
+});
+
+test("sentence items use the read template and move lines into card data", () => {
+  const card = toCardInstance(
+    item({
+      learningMode: "sentence-listening",
+      options: [],
+      answerId: "",
+      notes: "notes",
+      transcript: [
+        { speaker: "A", line: "line", translation: "译", terms: ["词"] },
+      ],
+    }),
+  );
+  assert.equal(card.templateId, "read");
+  const blocks = card.data.blocks as { text: string; terms: string[] }[];
+  assert.equal(blocks[0].text, "line");
+  assert.deepEqual(blocks[0].terms, ["词"]);
+  assert.equal(card.data.notes, "notes");
+});
