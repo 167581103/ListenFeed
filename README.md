@@ -1,35 +1,35 @@
 # ListenFeed
 
-一个类 TikTok 的英语听力无限下滑流开源网站。每条内容是一道听力题：进入即自动播放，音频接近尾声时选项自然淡入，单击即选，支持无限次回放。
+An open-source, TikTok-style infinite scroll feed for English listening practice. Each card is a listening question: audio auto-plays on entry, answer options fade in near the end, and you can tap to answer or replay endlessly.
 
-**在线体验**：[listenfeed-tau.vercel.app](https://listenfeed-tau.vercel.app)
+**Live Demo**: [listenfeed-tau.vercel.app](https://listenfeed-tau.vercel.app)
 
-## 特性
+## Features
 
-- **沉浸刷题流**：无限下滑切换，当前卡片自动播放，支持无限次回放。
-- **先听后选**：先专注听音频，接近尾声时选项淡入，单击即可作答。
-- **纯静态架构**：前端纯静态导出，音频与分页快照通过 CDN 分发，运行时零数据库查询。
-- **智能去重**：客户端记录已刷内容，优先展示最新未听题目。
+- **Infinite Listening Feed**: Scroll through audio questions with auto-play on the active card and unlimited replays.
+- **Listen First, Answer Next**: Focus on the audio first; options fade in near the end for quick one-tap selection.
+- **Pure Static Architecture**: Statically exported frontend with CDN-delivered audio and paginated feed snapshots—zero runtime database queries.
+- **Smart Deduplication**: Tracks seen items client-side and prioritizes fresh, unheard content.
 
-## 技术栈
+## Tech Stack
 
-- **前端**：Next.js (Static Export) · React · TypeScript
-- **存储与分发**：Cloudflare R2 · Neon Postgres · Vercel
+- **Frontend**: Next.js (Static Export) · React · TypeScript
+- **Storage & Delivery**: Cloudflare R2 · Neon Postgres · Vercel
 
-## 本地开发
+## Local Development
 
 ```bash
 npm install
 npm run dev
 ```
 
-环境变量配置参考 `.env.example`（设置 `NEXT_PUBLIC_MEDIA_BASE_URL` 指向公开媒体地址）。
+See `.env.example` for environment variables (set `NEXT_PUBLIC_MEDIA_BASE_URL` to your public media base URL).
 
 ```bash
-npm test       # 运行单元测试
-npm run build  # 静态构建（输出至 out/）
+npm test       # Run unit tests
+npm run build  # Build static export (outputs to out/)
 ```
 
-## 参与贡献
+## Contributing
 
-欢迎提交 Issue 或 Pull Request 一起完善 ListenFeed。
+Issues and Pull Requests are welcome.
