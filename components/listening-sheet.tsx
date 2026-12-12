@@ -58,12 +58,12 @@ export function ListeningSheet({
             <button type="button" className="secondary-action" onClick={onPrev} disabled={index === 0}>
               上一句
             </button>
-            <button type="button" className="secondary-action" onClick={onReplay}>
-              重播
+            <button type="button" className="secondary-action" onClick={onPrimary}>
+              {primary}
             </button>
           </div>
-          <button type="button" className="primary-action" onClick={onPrimary}>
-            {primary}
+          <button type="button" className="primary-action" onClick={onReplay}>
+            重播
           </button>
         </div>
       )}
