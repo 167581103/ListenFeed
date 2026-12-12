@@ -42,6 +42,7 @@ export function loadR2Config() {
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
     mediaBucket: process.env.R2_BUCKET_MEDIA,
     mastersBucket: process.env.R2_BUCKET_MASTERS,
+    privateBucket: process.env.R2_BUCKET_PRIVATE || "listenfeed-private",
     // Public CDN base for the optimized media bucket (e.g. media.listenfeed.online
     // or a pub-*.r2.dev URL). Empty until public access is configured.
     publicBaseUrl: resolvePublicBaseUrl(),

@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "listenfeed-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "MEDIA_BUCKET_NAME": "listenfeed-media", // pragma: allowlist secret
+    "PRIVATE_BUCKET_NAME": "listenfeed-private"
+  },
+  "secrets": {
+    "required": [
+      "R2_ACCOUNT_ID",
+      "DATABASE_URL",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+      "SESSION_SECRET"
+    ]
+  },
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "listenfeed-media" // pragma: allowlist secret
+    },
+    {
+      "binding": "PRIVATE",
+      "bucket_name": "listenfeed-private"
+    }
+  ]
+}

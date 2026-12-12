@@ -4,6 +4,12 @@
   "buildCommand": "next build",
   "outputDirectory": "out",
   "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://listenfeed-api.167581103a.workers.dev/:path*"
+    }
+  ],
   "headers": [
     {
       "source": "/_next/static/(.*)",

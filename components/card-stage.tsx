@@ -1,0 +1,52 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { loadCardTemplate, type CardTemplate } from "@/lib/card-template";
+import type { CardInstance } from "@/lib/card-instance";
+import { ChoiceTemplate } from "./templates/choice-template";
+import { ReadTemplate } from "./templates/read-template";
+
+export function CardStage({
+  card,
+  progress,
+}: {
+  card: CardInstance;
+  progress: number;
+}) {
+  const requestKey = `${card.templateId}@${card.templateVersion}`;
+  const [loaded, setLoaded] = useState<{ key: string; template: CardTemplate } | null>(null);
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadCardTemplate(card.templateId, card.templateVersion)
+      .then((next) => {
+        if (!cancelled) setLoaded({ key: requestKey, template: next });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setFailed({
+            key: requestKey,
+            message: err instanceof Error ? err.message : "模板加载失败",
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [card.templateId, card.templateVersion, requestKey]);
+
+  const template = loaded?.key === requestKey ? loaded.template : null;
+  const error = failed?.key === requestKey ? failed.message : null;
+
+  if (error) return <p className="stage-status">{error}</p>;
+  if (!template) return <p className="stage-status">正在加载卡片模板…</p>;
+
+  if (template.renderer === "choice") {
+    return <ChoiceTemplate template={template} data={card.data} progress={progress} />;
+  }
+  if (template.renderer === "read") {
+    return <ReadTemplate template={template} data={card.data} />;
+  }
+  return <p className="stage-status">不认识的卡片模板：{template.renderer}</p>;
+}

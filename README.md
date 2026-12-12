@@ -11,10 +11,17 @@ An open-source, TikTok-style infinite scroll feed for English listening practice
 - **Pure Static Architecture**: Statically exported frontend with CDN-delivered audio and paginated feed snapshots—zero runtime database queries.
 - **Smart Deduplication**: Tracks seen items client-side and prioritizes fresh, unheard content.
 
+## Card shell
+
+Each card is a top region, an interactive region, and a player pinned to the bottom. Templates (`choice`, `read`) fill only the interactive region. A rightward swipe opens the account page. A leftward swipe opens sentence listening. The protocol and gesture spec live in `docs/design/`.
+
+Private audio and cards belong to an account. The browser stays a static export. Sign-in, MCP upload, and private playback go through the Cloudflare Worker in `worker/`.
+
 ## Tech Stack
 
 - **Frontend**: Next.js (Static Export) · React · TypeScript
 - **Storage & Delivery**: Cloudflare R2 · Neon Postgres · Vercel
+- **Accounts & upload API**: Cloudflare Worker (`worker/`)
 
 ## Local Development
 
