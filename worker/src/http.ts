@@ -6,6 +6,7 @@ export function allowOrigin(origin: string | null): string | null {
   try {
     const url = new URL(origin);
     if (url.protocol !== "https:") return null;
+    if (url.hostname === "listenfeed.online" || url.hostname === "www.listenfeed.online") return origin;
     if (url.hostname === "listenfeed-tau.vercel.app") return origin;
     if (url.hostname.endsWith(".vercel.app") && url.hostname.startsWith("listenfeed")) return origin;
   } catch {

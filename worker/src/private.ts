@@ -38,9 +38,9 @@ export async function handleAuth(request: Request, env: Env, origin: string | nu
 
 export async function handlePrivate(request: Request, env: Env, origin: string | null): Promise<Response> {
   const url = new URL(request.url);
-  if (request.method === "GET" && url.pathname === "/private/audio") {
+  if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/private/audio") {
     const { key } = await verifyAudioSignature(env, url);
-    return audioResponse(request, env.PRIVATE, key);
+    return audioResponse(request, env.PRIVATE, key, origin);
   }
   if (request.method !== "GET" || !url.pathname.startsWith("/private/feed/")) {
     throw new ApiError(404, "NOT_FOUND", "Unknown private route");
@@ -52,8 +52,9 @@ export async function handlePrivate(request: Request, env: Env, origin: string |
   const object = await env.PRIVATE.get(`users/${actor.id}/feed/${suffix}`);
   if (!object) throw new ApiError(404, "NOT_FOUND", "This pool has no snapshot yet");
   const raw = await object.text();
+  const audioEndpoint = resolveAudioEndpoint(request, url);
   const body = raw.trim().startsWith("{") || raw.trim().startsWith("[")
-    ? await rewriteAudioFields(env, actor.id, url.origin, raw)
+    ? await rewriteAudioFields(env, actor.id, audioEndpoint, raw)
     : raw;
   return withCors(
     new Response(body, {
@@ -66,14 +67,39 @@ export async function handlePrivate(request: Request, env: Env, origin: string |
   );
 }
 
+function isProxyHost(host: string): boolean {
+  return (
+    host === "listenfeed.online" ||
+    host === "www.listenfeed.online" ||
+    (host.endsWith(".vercel.app") && host.startsWith("listenfeed"))
+  );
+}
+
+function resolveAudioEndpoint(request: Request, url: URL): string {
+  const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
+  if (forwarded && isProxyHost(forwarded)) return `https://${forwarded}/api/private/audio`;
+  for (const header of [request.headers.get("origin"), request.headers.get("referer")]) {
+    if (!header) continue;
+    try {
+      const parsed = new URL(header);
+      if (parsed.protocol === "https:" && isProxyHost(parsed.hostname.toLowerCase())) {
+        return `https://${parsed.host}/api/private/audio`;
+      }
+    } catch {
+      // Ignore malformed header.
+    }
+  }
+  return new URL("/private/audio", url.origin).toString();
+}
+
 function byteSpan(size: number, range: R2Range): { start: number; end: number } {
-  if ("suffix" in range) {
+  if ("suffix" in range && typeof range.suffix === "number") {
     const start = Math.max(0, size - range.suffix);
     return { start, end: Math.max(start, size - 1) };
   }
-  const start = range.offset ?? 0;
-  const length = range.length ?? Math.max(0, size - start);
-  return { start, end: start + length - 1 };
+  const start = "offset" in range && typeof range.offset === "number" ? range.offset : 0;
+  const length = "length" in range && typeof range.length === "number" ? range.length : Math.max(0, size - start);
+  return { start, end: Math.min(size - 1, start + length - 1) };
 }
 
 function isFeedKey(suffix: string): boolean {
@@ -81,7 +107,23 @@ function isFeedKey(suffix: string): boolean {
   return /^(all|tags\/[a-z0-9][a-z0-9-]{0,47})\/(?:latest|page-\d{5})\.json$/.test(suffix);
 }
 
-async function audioResponse(request: Request, bucket: R2Bucket, key: string): Promise<Response> {
+async function audioResponse(
+  request: Request,
+  bucket: R2Bucket,
+  key: string,
+  origin: string | null,
+): Promise<Response> {
+  if (request.method === "HEAD") {
+    const head = await bucket.head(key);
+    if (!head) throw new ApiError(404, "NOT_FOUND", "Audio not found");
+    const headers = new Headers();
+    head.writeHttpMetadata(headers);
+    headers.set("Accept-Ranges", "bytes");
+    headers.set("Cache-Control", "private, max-age=300");
+    headers.set("ETag", head.httpEtag);
+    headers.set("Content-Length", String(head.size));
+    return withCors(new Response(null, { status: 200, headers }), origin);
+  }
   const range = request.headers.get("Range");
   const object = await bucket.get(key, range ? { range: request.headers } : undefined);
   if (!object) throw new ApiError(404, "NOT_FOUND", "Audio not found");
@@ -91,12 +133,12 @@ async function audioResponse(request: Request, bucket: R2Bucket, key: string): P
   headers.set("Cache-Control", "private, max-age=300");
   headers.set("ETag", object.httpEtag);
   const ranged = object.range;
-  if (ranged) {
+  if (range && ranged) {
     const span = byteSpan(object.size, ranged);
     headers.set("Content-Range", `bytes ${span.start}-${span.end}/${object.size}`);
     headers.set("Content-Length", String(span.end - span.start + 1));
-    return new Response(object.body, { status: 206, headers });
+    return withCors(new Response(object.body, { status: 206, headers }), origin);
   }
   headers.set("Content-Length", String(object.size));
-  return new Response(object.body, { status: 200, headers });
+  return withCors(new Response(object.body, { status: 200, headers }), origin);
 }

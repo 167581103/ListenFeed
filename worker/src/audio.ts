@@ -52,14 +52,14 @@ export async function requireUploaded(bucket: R2Bucket, key: string, byteSize: n
   }
 }
 
-export async function signAudioUrl(env: Env, userId: string, storedPath: string, origin: string): Promise<string> {
+export async function signAudioUrl(env: Env, userId: string, storedPath: string, audioEndpoint: string): Promise<string> {
   const key = storedPath.replace(/^\//, "");
   if (!key.startsWith(`users/${userId}/`)) {
     throw new ApiError(403, "FORBIDDEN_SCOPE", "Audio is outside this account");
   }
   const exp = Math.floor(Date.now() / 1000) + PLAY_TTL_SECONDS;
   const sig = await hmacSign(env.SESSION_SECRET, `${userId}\n${key}\n${exp}`);
-  const url = new URL("/private/audio", origin);
+  const url = new URL(audioEndpoint);
   url.searchParams.set("uid", userId);
   url.searchParams.set("key", key);
   url.searchParams.set("exp", String(exp));
@@ -80,7 +80,7 @@ export async function verifyAudioSignature(env: Env, url: URL): Promise<{ key: s
   return { key };
 }
 
-export async function rewriteAudioFields(env: Env, userId: string, origin: string, body: string): Promise<string> {
+export async function rewriteAudioFields(env: Env, userId: string, audioEndpoint: string, body: string): Promise<string> {
   const parsed = JSON.parse(body) as unknown;
   await visit(parsed);
   return JSON.stringify(parsed);
@@ -95,8 +95,8 @@ export async function rewriteAudioFields(env: Env, userId: string, origin: strin
     const audio = record.audio;
     if (audio && typeof audio === "object" && !Array.isArray(audio)) {
       const tracks = audio as Record<string, unknown>;
-      if (typeof tracks.mp3 === "string") tracks.mp3 = await signAudioUrl(env, userId, tracks.mp3, origin);
-      if (typeof tracks.webm === "string") tracks.webm = await signAudioUrl(env, userId, tracks.webm, origin);
+      if (typeof tracks.mp3 === "string") tracks.mp3 = await signAudioUrl(env, userId, tracks.mp3, audioEndpoint);
+      if (typeof tracks.webm === "string") tracks.webm = await signAudioUrl(env, userId, tracks.webm, audioEndpoint);
     }
     for (const [key, child] of Object.entries(record)) {
       if (key !== "audio") await visit(child);
