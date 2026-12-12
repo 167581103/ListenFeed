@@ -75,7 +75,10 @@ function isProxyHost(host: string): boolean {
   );
 }
 
-function resolveAudioEndpoint(request: Request, url: URL): string {
+export function resolveAudioEndpoint(request: Request, url: URL): string {
+  if (!url.hostname.toLowerCase().endsWith(".workers.dev")) {
+    return new URL("/private/audio", url.origin).toString();
+  }
   const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
   if (forwarded && isProxyHost(forwarded)) return `https://${forwarded}/api/private/audio`;
   for (const header of [request.headers.get("origin"), request.headers.get("referer")]) {

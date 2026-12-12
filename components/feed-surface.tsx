@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AudioPreloadMode } from "@/lib/audio-preload";
 import { toCardInstance } from "@/lib/card-instance";
 import type { PublishedItem } from "@/lib/feed-types";
 import { createListeningSegments } from "@/lib/listening-segments";
@@ -9,10 +10,12 @@ import { CardStage } from "./card-stage";
 import { ListeningSheet } from "./listening-sheet";
 
 const SEGMENT_TOLERANCE_SEC = 0.03;
+const BUFFER_DELAY_MS = 150;
 
 export function FeedSurface({
   item,
   isActive,
+  preload,
   accountOpen,
   listeningOpen,
   onOpenAccount,
@@ -21,6 +24,7 @@ export function FeedSurface({
 }: {
   item: PublishedItem;
   isActive: boolean;
+  preload: AudioPreloadMode;
   accountOpen: boolean;
   listeningOpen: boolean;
   onOpenAccount: () => void;
@@ -37,9 +41,50 @@ export function FeedSurface({
   const segmentEndRef = useRef<number | null>(null);
   const suppressRef = useRef(false);
   const indexRef = useRef(0);
+  const bufferTimerRef = useRef<number | null>(null);
   const [progress, setProgress] = useState(0);
   const [index, setIndex] = useState(0);
   const [understood, setUnderstood] = useState<number[]>([]);
+  const [buffering, setBuffering] = useState(false);
+  const [playBlocked, setPlayBlocked] = useState(false);
+
+  const cancelBufferTimer = useCallback(() => {
+    if (bufferTimerRef.current !== null) {
+      window.clearTimeout(bufferTimerRef.current);
+      bufferTimerRef.current = null;
+    }
+  }, []);
+
+  const clearBuffering = useCallback(() => {
+    cancelBufferTimer();
+    setBuffering(false);
+  }, [cancelBufferTimer]);
+
+  const scheduleBuffering = useCallback(() => {
+    if (bufferTimerRef.current !== null) return;
+    bufferTimerRef.current = window.setTimeout(() => {
+      bufferTimerRef.current = null;
+      setBuffering(true);
+    }, BUFFER_DELAY_MS);
+  }, []);
+
+  const startPlayback = useCallback(
+    (audio: HTMLAudioElement) => {
+      if (audio.readyState < 3) scheduleBuffering();
+      void audio
+        .play()
+        .then(() => {
+          setPlayBlocked(false);
+        })
+        .catch(() => {
+          clearBuffering();
+          setPlayBlocked(true);
+        });
+    },
+    [clearBuffering, scheduleBuffering],
+  );
+
+  useEffect(() => () => cancelBufferTimer(), [cancelBufferTimer]);
 
   const playSegment = (nextIndex: number) => {
     const audio = audioRef.current;
@@ -49,7 +94,7 @@ export function FeedSurface({
     segmentEndRef.current = segment.endMs / 1000;
     audio.currentTime = segment.startMs / 1000;
     startedRef.current = true;
-    void audio.play().catch(() => {});
+    startPlayback(audio);
   };
 
   const replaySentence = () => {
@@ -63,7 +108,23 @@ export function FeedSurface({
     audio.currentTime = 0;
     setProgress(0);
     startedRef.current = true;
-    void audio.play().catch(() => {});
+    startPlayback(audio);
+  };
+
+  const resumePlayback = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (listeningOpen) {
+      replaySentence();
+      return;
+    }
+    segmentEndRef.current = null;
+    if (audio.ended) {
+      audio.currentTime = 0;
+      setProgress(0);
+    }
+    startedRef.current = true;
+    startPlayback(audio);
   };
 
   const enterListening = () => {
@@ -76,7 +137,7 @@ export function FeedSurface({
     suppressRef.current = true;
     segmentEndRef.current = null;
     const audio = audioRef.current;
-    if (audio?.paused) void audio.play().catch(() => {});
+    if (audio?.paused) startPlayback(audio);
   };
 
   const apiRef = useRef<{ enter: () => void; leave: () => void }>({
@@ -104,12 +165,14 @@ export function FeedSurface({
     if (!audio) return;
     if (!isActive) {
       audio.pause();
+      cancelBufferTimer();
       startedRef.current = false;
       segmentEndRef.current = null;
       return;
     }
     if (accountOpen) {
       audio.pause();
+      cancelBufferTimer();
       return;
     }
     if (suppressRef.current) {
@@ -121,8 +184,8 @@ export function FeedSurface({
       audio.currentTime = 0;
       startedRef.current = true;
     }
-    if (audio.paused) void audio.play().catch(() => {});
-  }, [isActive, accountOpen, listeningOpen]);
+    if (audio.paused) startPlayback(audio);
+  }, [isActive, accountOpen, listeningOpen, cancelBufferTimer, startPlayback]);
 
   const showSentence = (nextIndex: number) => {
     suppressRef.current = true;
@@ -145,6 +208,8 @@ export function FeedSurface({
 
   const revealed = understood.includes(index);
   const segment = segments[index] ?? null;
+  const showBuffering = buffering && isActive && !accountOpen;
+  const showPlayBlocked = playBlocked && isActive && !accountOpen;
 
   return (
     <article className="surface">
@@ -181,30 +246,52 @@ export function FeedSurface({
       </div>
 
       <div className="surface-player">
-        <div className="track" aria-hidden="true">
+        <div className={`track${showBuffering ? " buffering" : ""}`} aria-hidden="true">
           <span style={{ width: `${progress * 100}%` }} />
         </div>
         <button
           type="button"
-          className="replay"
-          onClick={listeningOpen ? replaySentence : replayFull}
-          aria-label={listeningOpen ? "重播当前句" : "Replay audio"}
+          className={`replay${showPlayBlocked ? " blocked" : ""}`}
+          onClick={showPlayBlocked ? resumePlayback : listeningOpen ? replaySentence : replayFull}
+          aria-label={showPlayBlocked ? "播放音频" : listeningOpen ? "重播当前句" : "Replay audio"}
         >
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 4v6h6" />
-            <path d="M5.3 15a8 8 0 1 0 .7-7.6L4 10" />
-          </svg>
+          {showPlayBlocked ? (
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+          ) : (
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 4v6h6" />
+              <path d="M5.3 15a8 8 0 1 0 .7-7.6L4 10" />
+            </svg>
+          )}
         </button>
         <audio
           ref={audioRef}
-          preload="metadata"
+          preload={preload}
+          onWaiting={() => {
+            if (isActive && !accountOpen) scheduleBuffering();
+          }}
+          onStalled={() => {
+            if (isActive && !accountOpen) scheduleBuffering();
+          }}
+          onCanPlay={clearBuffering}
+          onPlaying={() => {
+            clearBuffering();
+            setPlayBlocked(false);
+          }}
+          onPause={clearBuffering}
+          onError={clearBuffering}
           onTimeUpdate={(event) => {
             const audio = event.currentTarget;
             if (audio.duration) setProgress(audio.currentTime / audio.duration);
             const end = segmentEndRef.current;
             if (end != null && audio.currentTime >= end - SEGMENT_TOLERANCE_SEC) audio.pause();
           }}
-          onEnded={() => setProgress(1)}
+          onEnded={() => {
+            clearBuffering();
+            setProgress(1);
+          }}
         >
           {card.audio.webm ? <source src={mediaUrl(card.audio.webm)} type="audio/webm; codecs=opus" /> : null}
           <source src={mediaUrl(card.audio.mp3)} type="audio/mpeg" />

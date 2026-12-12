@@ -6,6 +6,11 @@ import { ApiError } from "./errors";
 
 const PUT_TTL_SECONDS = 15 * 60;
 const PLAY_TTL_SECONDS = 6 * 60 * 60;
+const PLAY_TTL_BUCKET_SECONDS = 60 * 60;
+
+export function alignedAudioExpiry(nowSeconds: number): number {
+  return Math.ceil(nowSeconds / PLAY_TTL_BUCKET_SECONDS) * PLAY_TTL_BUCKET_SECONDS + PLAY_TTL_SECONDS;
+}
 
 export function objectKey(visibility: Visibility, ownerId: string | null, hash16: string, format: "mp3" | "webm"): string {
   const file = format === "mp3" ? "speech.mp3" : "speech.webm";
@@ -57,7 +62,7 @@ export async function signAudioUrl(env: Env, userId: string, storedPath: string,
   if (!key.startsWith(`users/${userId}/`)) {
     throw new ApiError(403, "FORBIDDEN_SCOPE", "Audio is outside this account");
   }
-  const exp = Math.floor(Date.now() / 1000) + PLAY_TTL_SECONDS;
+  const exp = alignedAudioExpiry(Math.floor(Date.now() / 1000));
   const sig = await hmacSign(env.SESSION_SECRET, `${userId}\n${key}\n${exp}`);
   const url = new URL(audioEndpoint);
   url.searchParams.set("uid", userId);
