@@ -245,11 +245,11 @@ async function writeCard(
          learning_mode, language, proficiency, visibility, owner_id, template_id, template_version,
          card_data, source_kind, source_meta, content_version, published_seq, published_at
        ) VALUES (
-         $1, $2, $3, $4, $5, $3, $6, $7, $8,
+         $1, $2, $3, $4, $5, $3, $6, $7, $8::feed_status,
          $9, $10, $11, $12, $13, $14, 1,
          $15::jsonb, $16, $17::jsonb, 1,
-         CASE WHEN $8 = 'published' THEN nextval('feed_publish_seq') ELSE NULL END,
-         CASE WHEN $8 = 'published' THEN now() ELSE NULL END
+         CASE WHEN $8::feed_status = 'published'::feed_status THEN nextval('feed_publish_seq') ELSE NULL END,
+         CASE WHEN $8::feed_status = 'published'::feed_status THEN now() ELSE NULL END
        )
        RETURNING id, published_seq, content_version`,
       [
@@ -283,13 +283,13 @@ async function writeCard(
     sql,
     `UPDATE feed_items SET
        title = $2, eyebrow = $3, level = $4, question = $2, explanation = $5, audio_asset_id = $6,
-       status = $7, learning_mode = $8, language = $9, proficiency = $10, template_id = $11,
+       status = $7::feed_status, learning_mode = $8, language = $9, proficiency = $10, template_id = $11,
        template_version = 1, card_data = $12::jsonb, source_kind = $13, source_meta = $14::jsonb,
        content_version = $15, updated_at = now(),
        published_seq = CASE
-         WHEN $7 = 'published' THEN COALESCE(published_seq, nextval('feed_publish_seq'))
+         WHEN $7::feed_status = 'published'::feed_status THEN COALESCE(published_seq, nextval('feed_publish_seq'))
          ELSE published_seq END,
-       published_at = CASE WHEN $7 = 'published' THEN COALESCE(published_at, now()) ELSE published_at END
+       published_at = CASE WHEN $7::feed_status = 'published'::feed_status THEN COALESCE(published_at, now()) ELSE published_at END
      WHERE id = $1
      RETURNING id, published_seq, content_version`,
     [
