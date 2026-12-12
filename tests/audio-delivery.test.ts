@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { audioPreloadMode } from "../lib/audio-preload";
+import { audioPreloadMode, preferredAudioTrack } from "../lib/audio-preload";
 import { alignedAudioExpiry } from "../worker/src/audio";
 import { withCors } from "../worker/src/http";
 import { resolveAudioEndpoint } from "../worker/src/private";
@@ -21,6 +21,18 @@ describe("audioPreloadMode", () => {
   it("falls back to preloading only index 0 when no slide is active yet", () => {
     assert.equal(audioPreloadMode(0, -1), "auto");
     assert.equal(audioPreloadMode(1, -1), "none");
+  });
+});
+
+describe("preferredAudioTrack", () => {
+  it("always selects MP3 over WebM to avoid iOS Safari WebM/Opus mid-stream silence", () => {
+    assert.equal(
+      preferredAudioTrack({
+        webm: "https://cdn.example.com/cards/11/speech.webm",
+        mp3: "https://cdn.example.com/cards/11/speech.mp3",
+      }),
+      "https://cdn.example.com/cards/11/speech.mp3",
+    );
   });
 });
 

@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
-import { useFeed } from "@/lib/use-feed";
-import { audioPreloadMode } from "@/lib/audio-preload";
+import { preferredAudioTrack } from "@/lib/audio-preload";
 import type { FeedPool } from "@/lib/feed-source";
+import { mediaUrl } from "@/lib/media";
 import { loadPool, poolKey, savePool } from "@/lib/pool-selection";
 import { swipeTarget, type ShellPanel, type SwipeAxis } from "@/lib/shell-swipe";
+import { useFeed } from "@/lib/use-feed";
+import { useFeedAudio } from "@/lib/use-feed-audio";
 import { AccountSheet } from "./account-sheet";
 import { FeedSurface } from "./feed-surface";
 import { PoolBar } from "./pool-bar";
@@ -110,6 +112,19 @@ function FeedScroller({
 }) {
   const { entries, activeKey, ready, error, registerActive } = useFeed(pool);
 
+  const activeIndex = entries.findIndex((entry) => entry.key === activeKey);
+  const activeEntry = activeIndex >= 0 ? entries[activeIndex] : null;
+  const nextEntry = activeIndex >= 0 ? entries[activeIndex + 1] ?? null : null;
+  const activeAudioUrl = activeEntry ? mediaUrl(preferredAudioTrack(activeEntry.item.audio)) : null;
+  const nextAudioUrl = nextEntry ? mediaUrl(preferredAudioTrack(nextEntry.item.audio)) : null;
+
+  const { audioRef, audioProps, controller: audio } = useFeedAudio({
+    activeKey,
+    activeUrl: activeAudioUrl,
+    nextUrl: nextAudioUrl,
+    paused: panel === "account",
+  });
+
   const settleActive = useCallback((key: string) => {
     setPanel(panel === "listening" && key !== activeKey ? "main" : panel);
     registerActive(key);
@@ -170,24 +185,25 @@ function FeedScroller({
   }
 
   const locked = panel !== "main";
-  const activeIndex = entries.findIndex((entry) => entry.key === activeKey);
 
   return (
-    <div className={`feed${locked ? " locked" : ""}`} ref={scrollerRef}>
-      {entries.map((entry, index) => (
-        <div className="slide" key={entry.key} data-key={entry.key}>
-          <FeedSurface
-            item={entry.item}
-            isActive={entry.key === activeKey}
-            preload={audioPreloadMode(index, activeIndex)}
-            accountOpen={panel === "account"}
-            listeningOpen={entry.key === activeKey && panel === "listening"}
-            onOpenAccount={() => setPanel("account")}
-            onCloseListening={() => setPanel("main")}
-            onListeningApi={onListeningApi}
-          />
-        </div>
-      ))}
-    </div>
+    <>
+      <audio ref={audioRef} {...audioProps} />
+      <div className={`feed${locked ? " locked" : ""}`} ref={scrollerRef}>
+        {entries.map((entry) => (
+          <div className="slide" key={entry.key} data-key={entry.key}>
+            <FeedSurface
+              item={entry.item}
+              isActive={entry.key === activeKey}
+              listeningOpen={entry.key === activeKey && panel === "listening"}
+              audio={audio}
+              onOpenAccount={() => setPanel("account")}
+              onCloseListening={() => setPanel("main")}
+              onListeningApi={onListeningApi}
+            />
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
