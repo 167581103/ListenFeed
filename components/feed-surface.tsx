@@ -1,32 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AudioPreloadMode } from "@/lib/audio-preload";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toCardInstance } from "@/lib/card-instance";
 import type { PublishedItem } from "@/lib/feed-types";
 import { createListeningSegments } from "@/lib/listening-segments";
-import { mediaUrl } from "@/lib/media";
+import type { FeedAudioController } from "@/lib/use-feed-audio";
 import { CardStage } from "./card-stage";
 import { ListeningSheet } from "./listening-sheet";
-
-const SEGMENT_TOLERANCE_SEC = 0.03;
-const BUFFER_DELAY_MS = 150;
 
 export function FeedSurface({
   item,
   isActive,
-  preload,
-  accountOpen,
   listeningOpen,
+  audio,
   onOpenAccount,
   onCloseListening,
   onListeningApi,
 }: {
   item: PublishedItem;
   isActive: boolean;
-  preload: AudioPreloadMode;
-  accountOpen: boolean;
   listeningOpen: boolean;
+  audio: FeedAudioController;
   onOpenAccount: () => void;
   onCloseListening: () => void;
   onListeningApi: (api: { enter: () => void; leave: () => void } | null) => void;
@@ -36,65 +30,15 @@ export function FeedSurface({
     () => createListeningSegments(item.transcript, item.durationMs),
     [item],
   );
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const startedRef = useRef(false);
-  const segmentEndRef = useRef<number | null>(null);
-  const suppressRef = useRef(false);
   const indexRef = useRef(0);
-  const bufferTimerRef = useRef<number | null>(null);
-  const [progress, setProgress] = useState(0);
   const [index, setIndex] = useState(0);
   const [understood, setUnderstood] = useState<number[]>([]);
-  const [buffering, setBuffering] = useState(false);
-  const [playBlocked, setPlayBlocked] = useState(false);
-
-  const cancelBufferTimer = useCallback(() => {
-    if (bufferTimerRef.current !== null) {
-      window.clearTimeout(bufferTimerRef.current);
-      bufferTimerRef.current = null;
-    }
-  }, []);
-
-  const clearBuffering = useCallback(() => {
-    cancelBufferTimer();
-    setBuffering(false);
-  }, [cancelBufferTimer]);
-
-  const scheduleBuffering = useCallback(() => {
-    if (bufferTimerRef.current !== null) return;
-    bufferTimerRef.current = window.setTimeout(() => {
-      bufferTimerRef.current = null;
-      setBuffering(true);
-    }, BUFFER_DELAY_MS);
-  }, []);
-
-  const startPlayback = useCallback(
-    (audio: HTMLAudioElement) => {
-      if (audio.readyState < 3) scheduleBuffering();
-      void audio
-        .play()
-        .then(() => {
-          setPlayBlocked(false);
-        })
-        .catch(() => {
-          clearBuffering();
-          setPlayBlocked(true);
-        });
-    },
-    [clearBuffering, scheduleBuffering],
-  );
-
-  useEffect(() => () => cancelBufferTimer(), [cancelBufferTimer]);
 
   const playSegment = (nextIndex: number) => {
-    const audio = audioRef.current;
     const segment = segments[nextIndex];
-    if (!audio || !segment) return;
+    if (!segment) return;
     indexRef.current = nextIndex;
-    segmentEndRef.current = segment.endMs / 1000;
-    audio.currentTime = segment.startMs / 1000;
-    startedRef.current = true;
-    startPlayback(audio);
+    audio.playSegment(segment.startMs, segment.endMs);
   };
 
   const replaySentence = () => {
@@ -102,42 +46,24 @@ export function FeedSurface({
   };
 
   const replayFull = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    segmentEndRef.current = null;
-    audio.currentTime = 0;
-    setProgress(0);
-    startedRef.current = true;
-    startPlayback(audio);
+    audio.playFull();
   };
 
   const resumePlayback = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
     if (listeningOpen) {
       replaySentence();
       return;
     }
-    segmentEndRef.current = null;
-    if (audio.ended) {
-      audio.currentTime = 0;
-      setProgress(0);
-    }
-    startedRef.current = true;
-    startPlayback(audio);
+    audio.resume();
   };
 
   const enterListening = () => {
-    suppressRef.current = true;
     if (segments.length === 0) return;
     playSegment(indexRef.current);
   };
 
   const leaveListening = () => {
-    suppressRef.current = true;
-    segmentEndRef.current = null;
-    const audio = audioRef.current;
-    if (audio?.paused) startPlayback(audio);
+    audio.resume();
   };
 
   const apiRef = useRef<{ enter: () => void; leave: () => void }>({
@@ -160,35 +86,7 @@ export function FeedSurface({
     return () => onListeningApi(null);
   }, [isActive, onListeningApi]);
 
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (!isActive) {
-      audio.pause();
-      cancelBufferTimer();
-      startedRef.current = false;
-      segmentEndRef.current = null;
-      return;
-    }
-    if (accountOpen) {
-      audio.pause();
-      cancelBufferTimer();
-      return;
-    }
-    if (suppressRef.current) {
-      suppressRef.current = false;
-      return;
-    }
-    if (listeningOpen) return;
-    if (!startedRef.current) {
-      audio.currentTime = 0;
-      startedRef.current = true;
-    }
-    if (audio.paused) startPlayback(audio);
-  }, [isActive, accountOpen, listeningOpen, cancelBufferTimer, startPlayback]);
-
   const showSentence = (nextIndex: number) => {
-    suppressRef.current = true;
     setIndex(nextIndex);
     playSegment(nextIndex);
   };
@@ -196,7 +94,6 @@ export function FeedSurface({
   const onPrimary = () => {
     if (understood.includes(index)) {
       if (index >= segments.length - 1) {
-        suppressRef.current = true;
         replayFull();
         return;
       }
@@ -208,8 +105,9 @@ export function FeedSurface({
 
   const revealed = understood.includes(index);
   const segment = segments[index] ?? null;
-  const showBuffering = buffering && isActive && !accountOpen;
-  const showPlayBlocked = playBlocked && isActive && !accountOpen;
+  const progress = isActive ? audio.progress : 0;
+  const showBuffering = isActive && audio.buffering;
+  const showPlayBlocked = isActive && audio.playBlocked;
 
   return (
     <article className="surface">
@@ -266,36 +164,6 @@ export function FeedSurface({
             </svg>
           )}
         </button>
-        <audio
-          ref={audioRef}
-          preload={preload}
-          onWaiting={() => {
-            if (isActive && !accountOpen) scheduleBuffering();
-          }}
-          onStalled={() => {
-            if (isActive && !accountOpen) scheduleBuffering();
-          }}
-          onCanPlay={clearBuffering}
-          onPlaying={() => {
-            clearBuffering();
-            setPlayBlocked(false);
-          }}
-          onPause={clearBuffering}
-          onError={clearBuffering}
-          onTimeUpdate={(event) => {
-            const audio = event.currentTarget;
-            if (audio.duration) setProgress(audio.currentTime / audio.duration);
-            const end = segmentEndRef.current;
-            if (end != null && audio.currentTime >= end - SEGMENT_TOLERANCE_SEC) audio.pause();
-          }}
-          onEnded={() => {
-            clearBuffering();
-            setProgress(1);
-          }}
-        >
-          {card.audio.webm ? <source src={mediaUrl(card.audio.webm)} type="audio/webm; codecs=opus" /> : null}
-          <source src={mediaUrl(card.audio.mp3)} type="audio/mpeg" />
-        </audio>
       </div>
     </article>
   );
