@@ -52,7 +52,7 @@
 1. [01-feed-json-protocol.md](./01-feed-json-protocol.md) —— 前后端 JSON 流与 Neon `jsonb` 扩展。卡片业务数据放在 JSON 内，不进壳子。
 2. [02-feed-shell-and-gestures.md](./02-feed-shell-and-gestures.md) —— 三区壳子：顶部、可交互区、最下方的播放器。左滑打开账号，右滑打开精听页。
 3. [03-card-templates.md](./03-card-templates.md) —— 模板从 CDN 拉取，数据从卡片 JSON 填入。前期是选题和阅读。
-4. [04-mcp-and-pools.md](./04-mcp-and-pools.md) —— 标准 MCP 上传协议（两步直传音频 + 模板校验写入）与公共/私人多 tag 快照池设计。
+4. [04-mcp-and-pools.md](./04-mcp-and-pools.md) —— 公共池与私人池，按 tag 隔离的静态快照。MCP 协议见 [mcp.md](../mcp.md)。
 
 ### 以后的题型稿
 下面这些稿子描述以后可以做成模板的交互。当前壳子不给它们预留固定底栏，也不再用左右滑进出精听。前期真正实现的只有 `choice` 和 `read`，见 [03-card-templates.md](./03-card-templates.md)。

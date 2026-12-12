@@ -1,8 +1,8 @@
 # 04 · MCP 接入协议与公共/私人快照池规范
 
-本规范定义两件事：
-1. **快照池模型**：公共池与私人池、以及按 `tag` 隔离的静态快照结构，保证前端在某个池/tag 下只刷该池/tag 的内容。
-2. **标准 MCP 协议**：外部 Agent（自建脚本、定时任务、对话式 Agent、内容工厂）如何按标准 Model Context Protocol 上传音频和卡片 JSON，并触发对应池的快照更新。
+本规范定义快照池：公共池与私人池，以及按 tag 隔离的静态快照。前端在某个池下只刷该池的内容。
+
+MCP 协议见 [docs/mcp.md](../mcp.md)。
 
 ---
 
@@ -259,165 +259,15 @@ ALTER TABLE publish_snapshots
 
 ---
 
-## 4. 标准 MCP 协议规范
+## 4. MCP
 
-### 4.1 传输层与鉴权
-- **协议版本**：Model Context Protocol `2025-03-26`（Streamable HTTP Transport，JSON-RPC 2.0）。
-- **端点**：`POST https://api.listenfeed.com/mcp`（也可使用 `*.workers.dev` 域名）。
-- **请求头**：
-  - `Authorization: Bearer lf_tok_<secret>`
-  - `Content-Type: application/json`
-  - `Accept: application/json, text/event-stream`
-- **权限 Scope**：
-  - `private:read` / `private:write`：读写当前 Token 所属用户的私人池与音频；
-  - `public:write`：向公共池提交内容（默认 `reviewing`）；
-  - `public:publish`：将公共池条目发布到公共快照（仅管理员/受信任发布管线持有）。
-
-### 4.2 Resources（只读元数据，供 Agent 自我发现）
-
-| URI | MIME | 用途 |
-| --- | --- | --- |
-| `listenfeed://templates` | `application/json` | 列出所有可用卡片模板（`choice@1`、`read@1` 等）及其 `data` 字段的 JSON Schema 和示例 |
-| `listenfeed://pools` | `application/json` | 列出当前 Token 可读写的公共池 tag 与个人私人池 tag |
-
-### 4.3 Tools（写入与发布操作）
-
-#### Tool 1: `list_pools`
-列出当前 Token 可操作的池与 tag。
-- **Input**：`{ "visibility"?: "public" | "private" }`
-- **Output**：`{ "pools": [{ "visibility", "slug", "label", "description", "count" }] }`
-
-#### Tool 2: `create_pool`
-新建一个分区 / tag（个人 Token 只能在 `private` 下建；`public` 需管理员权限）。
-- **Input**：
-  ```json
-  {
-    "visibility": "private",
-    "slug": "daily-jp-news",
-    "label": "每日日语新闻",
-    "description": "定时抓取的 N5 慢速新闻"
-  }
-  ```
-- **Output**：`{ "poolId": "uuid", "visibility": "private", "slug": "daily-jp-news", "created": true }`（同 `slug` 幂等返回已有池，`created: false`）。
-
-#### Tool 3: `create_audio_upload`（两步上传第一步）
-申请音频上传凭证。**不通过 MCP JSON 传二进制音频。**
-- **Input**：
-  ```json
-  {
-    "visibility": "private",
-    "sha256": "e9fefdb17b8e9c94...64位hex",
-    "mimeType": "audio/mpeg",
-    "byteSize": 398210,
-    "durationMs": 50000,
-    "format": "mp3"
-  }
-  ```
-  - 限制：`format` 支持 `mp3`（必填主轨）或 `webm`（可选副轨）；`byteSize <= 25 MB`；`durationMs` 为正整数。
-- **Output（已存在同哈希音频，秒传复用）**：
-  ```json
-  {
-    "audioAssetId": "uuid",
-    "alreadyExists": true,
-    "storageKey": "/users/<uid>/audio/e9fefdb17b8e9c94/speech.mp3"
-  }
-  ```
-- **Output（需要上传）**：
-  ```json
-  {
-    "audioAssetId": "uuid",
-    "alreadyExists": false,
-    "upload": {
-      "method": "PUT",
-      "url": "https://<r2-presigned-url>",
-      "headers": { "Content-Type": "audio/mpeg" },
-      "expiresAt": "2026-12-11T03:15:00.000Z"
-    }
-  }
-  ```
-- Agent 拿到 `upload.url` 后直接执行 HTTP `PUT` 上传音频字节。在 `upsert_card` 时服务端会通过 R2 `HEAD` 校验对象已落盘且大小匹配，并将 `audio_assets.upload_status` 标为 `ready`。
-
-#### Tool 4: `upsert_card`（写入或更新一张卡片）
-按 `externalId` 幂等写入卡片 JSON 并绑定音频与 tag。
-- **Input**：
-  ```json
-  {
-    "externalId": "jp-news-2026-12-11",
-    "visibility": "private",
-    "tags": ["daily-jp-news"],
-    "templateId": "read",
-    "templateVersion": 1,
-    "audioAssetId": "uuid",
-    "data": {
-      "title": "12月11日新闻",
-      "blocks": [
-        {
-          "speaker": "主播",
-          "text": "今日のニュースです。",
-          "translation": "今天的新闻。",
-          "terms": []
-        }
-      ],
-      "notes": "重点句型"
-    },
-    "transcript": [
-      {
-        "speaker": "主播",
-        "line": "今日のニュースです。",
-        "translation": "今天的新闻。",
-        "terms": [],
-        "startMs": 0,
-        "endMs": 1160
-      }
-    ],
-    "features": { "language": "ja", "level": "A1", "proficiency": "N5" },
-    "source": { "kind": "agent", "agent": "my-rss-bot", "url": "https://..." },
-    "autoPublish": true
-  }
-  ```
-- **服务端校验**：
-  1. `templateId` + `templateVersion` 必须存在，且 `data` 通过对应模板的 JSON Schema 校验；
-  2. `audioAssetId` 归属必须与 `visibility` / 当前用户一致，且音频已在 R2 存在；
-  3. `tags` 中若包含不存在的私人 tag，自动拒绝并提示先调用 `create_pool`（或显式 `createMissingTags: true` 才自动建，防止拼写错误产生脏 tag）；
-  4. `transcript` 若提供 `startMs`/`endMs`，必须满足 `0 <= startMs < endMs`；
-  5. `visibility === "public"` 时忽略 `autoPublish: true`（除非 Token 持有 `public:publish` scope），默认写入 `status = 'reviewing'`。
-- **Output**：
-  ```json
-  {
-    "cardId": "uuid",
-    "externalId": "jp-news-2026-12-11",
-    "seq": 43,
-    "version": 1,
-    "status": "published",
-    "publishedPools": ["all", "tags/daily-jp-news"]
-  }
-  ```
-
-#### Tool 5: `publish_pool`
-手动重建指定池或 tag 的 R2 快照（用于批量上传多条卡片时 `autoPublish: false`，全部传完后一次性发布，减少 R2 写入次数）。
-- **Input**：`{ "visibility": "private", "tags"?: ["daily-jp-news"] }`（不传 `tags` 则刷新该可见域下的 `all` 与所有变动 tag 及 `index.json`）。
-- **Output**：`{ "rebuilt": [{ "prefix": "tags/daily-jp-news", "count": 13, "maxSeq": 43 }] }`
-
-#### Tool 6: `archive_card`
-下架卡片并从对应池快照中移除。
-- **Input**：`{ "externalId": "jp-news-2026-12-11", "visibility": "private", "autoPublish": true }`
-- **Output**：`{ "externalId": "jp-news-2026-12-11", "status": "archived", "rebuiltPools": ["all", "tags/daily-jp-news"] }`
-
-### 4.4 标准错误码
-使用 MCP Tool `isError: true` + 结构化 JSON 错误体 `{ "code", "message", "retryable", "details" }`：
-- `UNAUTHORIZED` / `FORBIDDEN_SCOPE`：Token 无效、过期或缺少写公共池权限；
-- `AUDIO_NOT_UPLOADED`：`upsert_card` 引用的 `audioAssetId` 尚未完成 R2 PUT；
-- `INVALID_TEMPLATE_DATA`：`data` 不符合目标模板 Schema（`details` 返回具体缺失/非法字段）；
-- `POOL_NOT_FOUND`：目标 tag 不存在；
-- `PAYLOAD_TOO_LARGE`：音频超 25 MB 或 JSON 超 256 KB。
+协议在 [docs/mcp.md](../mcp.md)。
 
 ---
 
 ## 5. 前端池/Tag 切换与私人池播放
 
-- **入口位置**：左滑打开的「账号与设置」页新增两块：
-  1. **频道 / 快照池切换**：顶部 tab 分「公共」与「我的」，下面列出 `index.json` 返回的 `全部` + 各 `tag` 列表；点选后关闭抽屉，Feed 流重置为所选池并立即加载。
-  2. **账号与 MCP Token**：登录后可查看私人池，并一键生成/吊销 MCP Token（明文仅展示一次，用于配进外部 Agent）。
+- **入口**：主页面顶部是「公共 / 我的」和各池。左滑账号页签发、吊销令牌。明文只展示一次。
 - **已读去重**：`localStorage` 的已读记录键名按池隔离（或继续按全局 `cardId` 记，跨 tag 不重复刷同一条，按产品偏好二选一，默认按 `cardId` 全局去重，单池刷完后按最久未刷循环）。
 - **私有音频播放**：私有音频 URL 指向 Worker 的 `/private/audio/<hash>/speech.mp3`，支持浏览器带 Cookie 或短期签名 query 参数播放，并正确响应 `Range` 请求以保证精听模式 `currentTime` 精准跳转。
 
