@@ -178,6 +178,22 @@ CREATE TABLE IF NOT EXISTS users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text UNIQUE,
   display_name text NOT NULL,
+  -- Nullable so a later OAuth or passkey login does not need a password.
+  password_hash text,
+  -- The first registered account is owner and may mint public-pool tokens.
+  role text NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Browser sessions. The static site and the Worker are different sites, so the
+-- browser keeps a bearer token instead of a third-party cookie. Only the hash
+-- is stored. Private audio uses a short-lived signed URL, not this token.
+CREATE TABLE IF NOT EXISTS sessions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE,
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

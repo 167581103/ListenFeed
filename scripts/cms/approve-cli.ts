@@ -20,10 +20,10 @@ async function main() {
   const pool = getPool();
   const rows = allDrafts
     ? (await pool.query<{ id: string; external_id: string }>(
-        "SELECT id, external_id FROM feed_items WHERE status IN ('draft','reviewing','generated')",
+        "SELECT id, external_id FROM feed_items WHERE status IN ('draft','reviewing','generated') AND visibility = 'public'",
       )).rows
     : (await pool.query<{ id: string; external_id: string }>(
-        "SELECT id, external_id FROM feed_items WHERE external_id=$1",
+        "SELECT id, external_id FROM feed_items WHERE external_id=$1 AND visibility = 'public'",
         [externalId],
       )).rows;
 

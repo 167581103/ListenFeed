@@ -12,7 +12,7 @@ export type CardInstance = {
   templateId: string;
   templateVersion: number;
   durationMs: number;
-  audio: { webm: string; mp3: string };
+  audio: { mp3: string; webm?: string };
   data: Record<string, unknown>;
 };
 
@@ -30,6 +30,18 @@ export function toCardInstance(item: PublishedItem): CardInstance {
     durationMs: item.durationMs,
     audio: item.audio,
   };
+  if (
+    item.data &&
+    (item.templateId === "choice" || item.templateId === "read") &&
+    item.templateVersion != null
+  ) {
+    return {
+      ...base,
+      templateId: item.templateId,
+      templateVersion: item.templateVersion,
+      data: item.data,
+    };
+  }
   const reading =
     item.learningMode === "sentence-listening" ||
     (item.options.length === 0 && item.transcript.length > 0);

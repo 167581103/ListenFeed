@@ -30,6 +30,20 @@ test("quiz items use the choice template and keep answer data in the card json",
   assert.equal((card.data.options as { id: string }[]).length, 2);
 });
 
+test("a snapshot that already names its template is not projected again", () => {
+  const card = toCardInstance(
+    item({
+      templateId: "read",
+      templateVersion: 1,
+      data: { title: "Direct", blocks: [] },
+      audio: { mp3: "/only.mp3" },
+    }),
+  );
+  assert.equal(card.templateId, "read");
+  assert.equal(card.data.title, "Direct");
+  assert.equal(card.audio.webm, undefined);
+});
+
 test("sentence items use the read template and move lines into card data", () => {
   const card = toCardInstance(
     item({

@@ -76,9 +76,9 @@ async function resolveAudio(item: ImportItem): Promise<ResolvedAudio> {
 async function upsertAudioAsset(client: PoolClient, a: ResolvedAudio): Promise<string> {
   const publicUrl = `${mediaPublicBase()}${a.mp3Key}`;
   const res = await client.query<{ id: string }>(
-    `INSERT INTO audio_assets (storage_key, public_url, mime_type, byte_size, duration_ms, content_hash, master_key, webm_byte_size)
-     VALUES ($1,$2,'audio/mpeg',$3,$4,$5,$6,$7)
-     ON CONFLICT (content_hash) DO UPDATE SET
+    `INSERT INTO audio_assets (storage_key, public_url, mime_type, byte_size, duration_ms, content_hash, master_key, webm_byte_size, visibility, upload_status)
+     VALUES ($1,$2,'audio/mpeg',$3,$4,$5,$6,$7,'public','ready')
+     ON CONFLICT (content_hash) WHERE visibility = 'public' DO UPDATE SET
        storage_key = EXCLUDED.storage_key, public_url = EXCLUDED.public_url,
        byte_size = EXCLUDED.byte_size, duration_ms = EXCLUDED.duration_ms,
        master_key = EXCLUDED.master_key, webm_byte_size = EXCLUDED.webm_byte_size
@@ -95,7 +95,7 @@ async function importOneItem(item: ImportItem): Promise<{ status: "created" | "u
     const audioAssetId = await upsertAudioAsset(client, audio);
 
     const existing = await client.query<{ id: string; content_version: number }>(
-      "SELECT id, content_version FROM feed_items WHERE external_id = $1",
+      "SELECT id, content_version FROM feed_items WHERE external_id = $1 AND visibility = 'public'",
       [item.externalId],
     );
 

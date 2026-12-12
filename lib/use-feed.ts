@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FeedLatest, PublishedItem } from "./feed-types";
-import { fetchLatest, fetchPage } from "./feed-source";
+import { fetchLatest, fetchPage, type FeedPool } from "./feed-source";
 import { pickNext, type SeenMap } from "./feed-select";
 import { loadSeen, markSeen } from "./seen-store";
+import { loadSession } from "./session-store";
 
 export type FeedEntry = {
   key: string;
@@ -16,7 +17,7 @@ const BUFFER_AHEAD = 5;
 const AVOID_RECENT = 3;
 const POLL_MS = 30_000;
 
-export function useFeed() {
+export function useFeed(pool: FeedPool) {
   const [entries, setEntries] = useState<FeedEntry[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -47,19 +48,19 @@ export function useFeed() {
   const loadNextPage = useCallback(async (): Promise<boolean> => {
     const latest = latestRef.current;
     if (!latest || nextPageRef.current > latest.latestPage) return false;
-    const page = await fetchPage(nextPageRef.current);
+    const page = await fetchPage(pool, nextPageRef.current, loadSession()?.token ?? null);
     nextPageRef.current += 1;
     addItemsToPool(page.items);
     return true;
-  }, [addItemsToPool]);
+  }, [addItemsToPool, pool]);
 
   const refreshLatest = useCallback(async () => {
     try {
-      latestRef.current = await fetchLatest();
+      latestRef.current = await fetchLatest(pool, loadSession()?.token ?? null);
     } catch {
       // Keep serving whatever is already loaded if the pointer is unreachable.
     }
-  }, []);
+  }, [pool]);
 
   // Append one entry to the rendered list, guarding against duplicates that are
   // still upcoming (not yet seen) so the same unseen item isn't queued twice.

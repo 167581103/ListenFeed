@@ -206,7 +206,7 @@ export function FeedSurface({
           }}
           onEnded={() => setProgress(1)}
         >
-          <source src={mediaUrl(card.audio.webm)} type="audio/webm; codecs=opus" />
+          {card.audio.webm ? <source src={mediaUrl(card.audio.webm)} type="audio/webm; codecs=opus" /> : null}
           <source src={mediaUrl(card.audio.mp3)} type="audio/mpeg" />
         </audio>
       </div>

@@ -48,6 +48,12 @@ export type FeedItemFeatures = {
   freshnessScore?: number;
 };
 
+export type FeedItemSource = {
+  kind: string;
+  agent?: string;
+  url?: string;
+};
+
 /** One published listening item as served to the client. */
 export type PublishedItem = {
   /** Stable content id (idempotent across republish); maps to Neon feed_items.slug. */
@@ -68,9 +74,19 @@ export type PublishedItem = {
   answerId: string;
   transcript: TranscriptLine[];
   durationMs: number;
-  /** Relative R2 keys; lib/media.ts prepends the public media base at render. */
-  audio: { webm: string; mp3: string };
+  /**
+   * Relative keys for public audio, or absolute signed URLs for a private pool.
+   * webm is optional: an mp3-only upload still plays.
+   */
+  audio: { mp3: string; webm?: string };
   features?: FeedItemFeatures;
+  visibility?: "public" | "private";
+  tags?: string[];
+  templateId?: string;
+  templateVersion?: number;
+  /** Present when the snapshot was published from a card template. */
+  data?: Record<string, unknown>;
+  source?: FeedItemSource;
 };
 
 /** One immutable feed page (append-only, long-cached on the CDN). */
