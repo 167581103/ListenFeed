@@ -1,0 +1,93 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { apiBase } from "@/lib/api-base";
+import { feedAssetUrl, type FeedPool } from "@/lib/feed-source";
+import type { PoolIndexFile } from "@/lib/pool-snapshot";
+import { loadSession } from "@/lib/session-store";
+
+export function PoolBar({
+  pool,
+  refreshKey,
+  onSelect,
+  onNeedLogin,
+}: {
+  pool: FeedPool;
+  refreshKey: string;
+  onSelect: (pool: FeedPool) => void;
+  onNeedLogin: () => void;
+}) {
+  const [index, setIndex] = useState<PoolIndexFile | null>(null);
+
+  useEffect(() => {
+    const session = loadSession();
+    let cancel = false;
+    (async () => {
+      try {
+        const next =
+          pool.visibility === "private"
+            ? await loadPrivateIndex(session?.token ?? null)
+            : await loadPublicIndex();
+        if (!cancel) setIndex(next);
+      } catch {
+        if (!cancel) setIndex(null);
+      }
+    })();
+    return () => {
+      cancel = true;
+    };
+  }, [pool.visibility, refreshKey]);
+
+  const chooseVisibility = (visibility: FeedPool["visibility"]) => {
+    if (visibility === "private" && !loadSession()) {
+      onNeedLogin();
+      return;
+    }
+    onSelect({ visibility, slug: "all" });
+  };
+
+  return (
+    <nav className="pool-bar" aria-label="快照池" onPointerDown={(event) => event.stopPropagation()}>
+      <button type="button" aria-pressed={pool.visibility === "public"} onClick={() => chooseVisibility("public")}>
+        公共
+      </button>
+      <button type="button" aria-pressed={pool.visibility === "private"} onClick={() => chooseVisibility("private")}>
+        我的
+      </button>
+      <span className="pool-bar-rule" aria-hidden="true" />
+      <button
+        type="button"
+        aria-current={pool.slug === "all" ? "true" : undefined}
+        onClick={() => onSelect({ visibility: pool.visibility, slug: "all" })}
+      >
+        全部
+      </button>
+      {(index?.tags ?? []).map((tag) => (
+        <button
+          type="button"
+          key={tag.slug}
+          aria-current={pool.slug === tag.slug ? "true" : undefined}
+          onClick={() => onSelect({ visibility: pool.visibility, slug: tag.slug })}
+        >
+          {tag.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+async function loadPublicIndex(): Promise<PoolIndexFile | null> {
+  const res = await fetch(feedAssetUrl("feed/public/index.json"), { cache: "no-store" });
+  if (!res.ok) return null;
+  return (await res.json()) as PoolIndexFile;
+}
+
+async function loadPrivateIndex(token: string | null): Promise<PoolIndexFile | null> {
+  if (!token) return null;
+  const res = await fetch(`${apiBase()}/private/feed/index.json`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as PoolIndexFile;
+}

@@ -67,7 +67,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 18px 22px 0;
+  padding: calc(52px + env(safe-area-inset-top)) 22px 0;
 }
 
 .surface-main {
@@ -87,6 +87,48 @@ body {
 
 .surface-top .card-id {
   position: static;
+}
+
+.pool-bar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: calc(12px + env(safe-area-inset-top)) 22px 10px;
+  overflow-x: auto;
+  background: var(--paper);
+  scrollbar-width: none;
+}
+
+.pool-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.pool-bar button {
+  flex: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.pool-bar button[aria-pressed="true"],
+.pool-bar button[aria-current="true"] {
+  color: var(--ink);
+}
+
+.pool-bar-rule {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--line);
 }
 
 .account-entry,

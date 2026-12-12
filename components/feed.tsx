@@ -7,6 +7,7 @@ import { loadPool, poolKey, savePool } from "@/lib/pool-selection";
 import { swipeTarget, type ShellPanel, type SwipeAxis } from "@/lib/shell-swipe";
 import { AccountSheet } from "./account-sheet";
 import { FeedSurface } from "./feed-surface";
+import { PoolBar } from "./pool-bar";
 
 const SNAP_TOLERANCE = 0.1;
 const AXIS_PX = 8;
@@ -74,6 +75,12 @@ export function Feed() {
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
     >
+      <PoolBar
+        pool={pool}
+        refreshKey={panel}
+        onSelect={choosePool}
+        onNeedLogin={() => setPanel("account")}
+      />
       <AccountSheet open={panel === "account"} pool={pool} onClose={() => setPanel("main")} onSelectPool={choosePool} />
       <FeedScroller
         key={poolKey(pool)}

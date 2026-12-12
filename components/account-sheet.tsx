@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiBase } from "@/lib/api-base";
-import { feedAssetUrl, type FeedPool } from "@/lib/feed-source";
-import type { PoolIndexFile } from "@/lib/pool-snapshot";
+import type { FeedPool } from "@/lib/feed-source";
 import { clearSession, loadSession, saveSession, type SessionUser } from "@/lib/session-store";
 
 type TokenRow = {
@@ -32,8 +31,6 @@ export function AccountSheet({
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<FeedPool["visibility"]>(pool.visibility);
-  const [index, setIndex] = useState<PoolIndexFile | null>(null);
   const [tokens, setTokens] = useState<TokenRow[]>([]);
   const [tokenName, setTokenName] = useState("外部 Agent");
   const [publicWrite, setPublicWrite] = useState(false);
@@ -45,26 +42,9 @@ export function AccountSheet({
       const session = loadSession();
       setUser(session?.user ?? null);
       setToken(session?.token ?? null);
-      setTab(pool.visibility);
       setError(null);
     }
   }
-
-  useEffect(() => {
-    if (!open) return;
-    let cancel = false;
-    (async () => {
-      try {
-        const next = tab === "public" ? await loadPublicIndex() : await loadPrivateIndex(token);
-        if (!cancel) setIndex(next);
-      } catch {
-        if (!cancel) setIndex(null);
-      }
-    })();
-    return () => {
-      cancel = true;
-    };
-  }, [open, tab, token]);
 
   useEffect(() => {
     if (!open || !token || !apiBase()) return;
@@ -135,8 +115,6 @@ export function AccountSheet({
     setTokens((current) => current.filter((item) => item.id !== id));
   };
 
-  const configured = apiBase() !== "";
-
   return (
     <div className={`account-layer${open ? " open" : ""}`} aria-hidden={!open}>
       <button type="button" className="account-scrim" aria-label="关闭账号与设置" onClick={onClose} />
@@ -160,13 +138,8 @@ export function AccountSheet({
         ) : (
           <section>
             <p className="account-name">未登录</p>
-            <p className="account-hint">
-              {configured
-                ? "注册一个账号后，私人池会跟这个人走。现在只有你在用，以后每个账号仍然互相隔离。"
-                : "账号服务还没有配置，公共池仍然可以直接听。"}
-            </p>
-            {configured && (
-              <form
+            <p className="account-hint">注册一个账号后，私人池会跟这个人走。现在只有你在用，以后每个账号仍然互相隔离。</p>
+            <form
                 className="account-form"
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -201,44 +174,10 @@ export function AccountSheet({
                   </button>
                 </div>
               </form>
-            )}
           </section>
         )}
 
-        <div className="pool-tabs" role="tablist" aria-label="快照池">
-          <button type="button" role="tab" aria-selected={tab === "public"} onClick={() => setTab("public")}>
-            公共
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "private"} onClick={() => setTab("private")}>
-            我的
-          </button>
-        </div>
-        {tab === "private" && !user ? (
-          <p className="account-hint">登录后可以切换到你自己的 tag。</p>
-        ) : (
-          <ul className="pool-list">
-            <li>
-              <button type="button" aria-current={pool.visibility === tab && pool.slug === "all" ? "true" : undefined} onClick={() => onSelectPool({ visibility: tab, slug: "all" })}>
-                <span>全部</span>
-                <span>{index?.all.count ?? ""}</span>
-              </button>
-            </li>
-            {(index?.tags ?? []).map((tag) => (
-              <li key={tag.slug}>
-                <button
-                  type="button"
-                  aria-current={pool.visibility === tab && pool.slug === tag.slug ? "true" : undefined}
-                  onClick={() => onSelectPool({ visibility: tab, slug: tag.slug })}
-                >
-                  <span>{tag.label}</span>
-                  <span>{tag.count}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {user && configured && (
+        {user && (
           <section className="token-block">
             <p className="account-name">MCP Token</p>
             <p className="account-hint">明文只显示一次。外部 Agent 用它申请音频上传地址，再写入卡片 JSON。</p>
@@ -280,33 +219,20 @@ export function AccountSheet({
   );
 }
 
-async function loadPublicIndex(): Promise<PoolIndexFile | null> {
-  const res = await fetch(feedAssetUrl("feed/public/index.json"), { cache: "no-store" });
-  if (!res.ok) return null;
-  return (await res.json()) as PoolIndexFile;
-}
-
-async function loadPrivateIndex(token: string | null): Promise<PoolIndexFile | null> {
-  if (!token || !apiBase()) return null;
-  const res = await fetch(`${apiBase()}/private/feed/index.json`, {
-    headers: { Authorization: `Bearer ${token}` },
-    cache: "no-store",
-  });
-  if (!res.ok) return null;
-  return (await res.json()) as PoolIndexFile;
-}
-
 async function postJson<T>(path: string, body: unknown, token?: string): Promise<T> {
-  const base = apiBase();
-  if (!base) throw new Error("账号服务还没有配置");
-  const res = await fetch(`${base}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase()}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("连不上账号服务");
+  }
   const payload = (await res.json().catch(() => ({}))) as { message?: string };
   if (!res.ok) throw new Error(payload.message || "请求失败");
   return payload as T;
