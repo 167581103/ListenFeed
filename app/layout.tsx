@@ -18,11 +18,38 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+function preconnectOrigins(): string[] {
+  const candidates = [
+    process.env.NEXT_PUBLIC_MEDIA_BASE_URL,
+    process.env.NEXT_PUBLIC_FEED_BASE_URL,
+    process.env.NEXT_PUBLIC_API_BASE_URL,
+  ];
+  const origins = new Set<string>();
+  for (const value of candidates) {
+    if (!value || !/^https?:\/\//.test(value)) continue;
+    try {
+      origins.add(new URL(value).origin);
+    } catch {
+      // Ignore invalid env value.
+    }
+  }
+  return [...origins];
+}
+
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const origins = preconnectOrigins();
   return (
     <html lang="en">
+      <head>
+        {origins.map((origin) => (
+          <link key={`preconnect-${origin}`} rel="preconnect" href={origin} crossOrigin="anonymous" />
+        ))}
+        {origins.map((origin) => (
+          <link key={`dns-${origin}`} rel="dns-prefetch" href={origin} />
+        ))}
+      </head>
       <body className={geist.variable}>{children}</body>
     </html>
   );

@@ -461,8 +461,10 @@ body {
 }
 
 .track {
+  position: relative;
   height: 2px;
   flex: 1;
+  overflow: hidden;
   background: var(--line);
 }
 
@@ -471,6 +473,25 @@ body {
   height: 100%;
   background: var(--ink);
   transition: width 0.2s linear;
+}
+
+.track.buffering::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, var(--ink), transparent);
+  opacity: 0.45;
+  animation: track-buffer 1.1s ease-in-out infinite;
+}
+
+@keyframes track-buffer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(380%);
+  }
 }
 
 .replay {
@@ -485,6 +506,11 @@ body {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+}
+
+.replay.blocked {
+  border-color: var(--ink);
+  color: var(--ink);
 }
 
 .options {

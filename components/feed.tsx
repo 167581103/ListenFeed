@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { useFeed } from "@/lib/use-feed";
+import { audioPreloadMode } from "@/lib/audio-preload";
 import type { FeedPool } from "@/lib/feed-source";
 import { loadPool, poolKey, savePool } from "@/lib/pool-selection";
 import { swipeTarget, type ShellPanel, type SwipeAxis } from "@/lib/shell-swipe";
@@ -169,14 +170,16 @@ function FeedScroller({
   }
 
   const locked = panel !== "main";
+  const activeIndex = entries.findIndex((entry) => entry.key === activeKey);
 
   return (
     <div className={`feed${locked ? " locked" : ""}`} ref={scrollerRef}>
-      {entries.map((entry) => (
+      {entries.map((entry, index) => (
         <div className="slide" key={entry.key} data-key={entry.key}>
           <FeedSurface
             item={entry.item}
             isActive={entry.key === activeKey}
+            preload={audioPreloadMode(index, activeIndex)}
             accountOpen={panel === "account"}
             listeningOpen={entry.key === activeKey && panel === "listening"}
             onOpenAccount={() => setPanel("account")}
