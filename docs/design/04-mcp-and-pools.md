@@ -259,13 +259,7 @@ ALTER TABLE publish_snapshots
 
 ---
 
-## 4. MCP
-
-协议在 [docs/mcp.md](../mcp.md)。
-
----
-
-## 5. 前端池/Tag 切换与私人池播放
+## 4. 前端池切换与私人池播放
 
 - **入口**：主页面顶部是「公共 / 我的」和各池。左滑账号页签发、吊销令牌。明文只展示一次。
 - **已读去重**：`localStorage` 的已读记录键名按池隔离（或继续按全局 `cardId` 记，跨 tag 不重复刷同一条，按产品偏好二选一，默认按 `cardId` 全局去重，单池刷完后按最久未刷循环）。
@@ -273,7 +267,7 @@ ALTER TABLE publish_snapshots
 
 ---
 
-## 6. 最初生产版本落地边界
+## 5. 最初生产版本落地边界
 
 ### 代码侧（Agent 实现）
 1. 新增 `database/004_mcp_and_pools.sql` 与迁移测试。
