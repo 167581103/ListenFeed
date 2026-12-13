@@ -2,7 +2,7 @@ import { actorFromRequest } from "./auth";
 import { rewriteAudioFields, verifyAudioSignature } from "./audio";
 import { createSql } from "./db";
 import { ApiError } from "./errors";
-import { createToken, listTokens, login, logout, register, revokeToken } from "./auth";
+import { createToken, listTokens, login, logout, register, revokeToken, updateUserPreferences } from "./auth";
 import { json, readJson, withCors } from "./http";
 
 export async function handleAuth(request: Request, env: Env, origin: string | null): Promise<Response> {
@@ -20,7 +20,13 @@ export async function handleAuth(request: Request, env: Env, origin: string | nu
   }
   const actor = await actorFromRequest(sql, request, "session");
   if (request.method === "GET" && url.pathname === "/auth/me") {
-    return json({ user: { id: actor.id, email: actor.email, displayName: actor.displayName, role: actor.role } }, origin);
+    return json(
+      { user: { id: actor.id, email: actor.email, displayName: actor.displayName, role: actor.role, locale: actor.locale } },
+      origin,
+    );
+  }
+  if (request.method === "PATCH" && url.pathname === "/auth/preferences") {
+    return json(await updateUserPreferences(sql, actor.id, await readJson(request)), origin);
   }
   if (request.method === "GET" && url.pathname === "/auth/tokens") {
     return json({ tokens: await listTokens(sql, actor.id) }, origin);

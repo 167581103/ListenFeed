@@ -1,4 +1,5 @@
 import { ApiError } from "./errors";
+import { resolveRequestLocale } from "../../lib/i18n/locale";
 import { empty, errorResponse, json } from "./http";
 import { handleMcp } from "./mcp";
 import { handleAuth, handlePrivate } from "./private";
@@ -10,6 +11,12 @@ export default {
       if (request.method === "OPTIONS") return empty(origin, 204);
       const url = new URL(request.url);
       if (request.method === "GET" && url.pathname === "/health") return json({ ok: true }, origin);
+      if (request.method === "GET" && url.pathname === "/locale") {
+        return json(resolveRequestLocale(request), origin, 200, {
+          "Cache-Control": "no-store",
+          Vary: "Origin, Accept-Language, CF-IPCountry, X-Vercel-IP-Country",
+        });
+      }
       if (url.pathname === "/mcp") {
         if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED", "MCP uses POST");
         return await handleMcp(request, env, origin);

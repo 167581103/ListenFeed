@@ -1,5 +1,6 @@
 import { feedLatestKey, feedPageKey, type FeedLatest, type FeedPage } from "./feed-types";
 import { apiBase } from "./api-base";
+import { LocalizedError } from "./i18n";
 
 /**
  * Where the published feed snapshots live. Defaults to the public media base
@@ -30,7 +31,7 @@ export async function fetchLatest(pool: FeedPool, token: string | null): Promise
     const legacy = await fetchPublicOptional(feedLatestKey());
     if (legacy) return legacy as FeedLatest;
   }
-  throw new Error("Feed index unavailable");
+  throw new LocalizedError("errors.feedIndexUnavailable");
 }
 
 export async function fetchPage(pool: FeedPool, page: number, token: string | null): Promise<FeedPage> {
@@ -42,7 +43,7 @@ export async function fetchPage(pool: FeedPool, page: number, token: string | nu
     const legacy = await fetchPublicOptional(feedPageKey(page));
     if (legacy) return legacy as FeedPage;
   }
-  throw new Error(`Failed to load feed page ${page}`);
+  throw new LocalizedError("errors.feedPageFailed", { page });
 }
 
 function publicPrefix(slug: string): string {
@@ -52,20 +53,20 @@ function publicPrefix(slug: string): string {
 async function fetchPublicOptional(key: string): Promise<unknown | null> {
   const res = await fetch(feedAssetUrl(key), { cache: "default" });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Failed to load ${key} (${res.status})`);
+  if (!res.ok) throw new LocalizedError("errors.feedAssetFailed", { key, status: res.status });
   return res.json();
 }
 
 async function fetchPrivate(pool: FeedPool, file: string, token: string | null): Promise<unknown> {
   const base = apiBase();
-  if (!base) throw new Error("账号服务还没有配置");
-  if (!token) throw new Error("登录后才能看私人池");
+  if (!base) throw new LocalizedError("errors.apiNotConfigured");
+  if (!token) throw new LocalizedError("errors.privateLoginRequired");
   const prefix = pool.slug === "all" ? "all" : `tags/${pool.slug}`;
   const res = await fetch(`${base}/private/feed/${prefix}/${file}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
-  if (res.status === 401) throw new Error("登录后才能看私人池");
-  if (!res.ok) throw new Error(`私人池加载失败 (${res.status})`);
+  if (res.status === 401) throw new LocalizedError("errors.privateLoginRequired");
+  if (!res.ok) throw new LocalizedError("errors.privateLoadFailed", { status: res.status });
   return res.json();
 }

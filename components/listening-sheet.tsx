@@ -1,6 +1,7 @@
 "use client";
 
 import type { ListeningSegment } from "@/lib/listening-segments";
+import { useI18n } from "./i18n-provider";
 
 export function ListeningSheet({
   index,
@@ -23,19 +24,28 @@ export function ListeningSheet({
   onReplay: () => void;
   onPrimary: () => void;
 }) {
+  const { t } = useI18n();
   const last = total > 0 && index === total - 1;
-  const primary = !segment ? "" : !revealed ? "听懂了" : last ? "完整回听" : "下一句";
+  const primary = !segment
+    ? ""
+    : !revealed
+      ? t("listening.understood")
+      : last
+        ? t("listening.replayFull")
+        : t("listening.nextSentence");
 
   return (
-    <section className="listening-sheet" aria-label="精听">
+    <section className="listening-sheet" aria-label={t("listening.sectionLabel")}>
       <header className="listening-top">
         <button type="button" className="account-entry" onClick={onClose}>
-          返回
+          {t("listening.back")}
         </button>
-        {total > 0 && <span className="card-id">第 {index + 1}/{total} 句</span>}
+        {total > 0 && (
+          <span className="card-id">{t("listening.sentenceProgress", { current: index + 1, total })}</span>
+        )}
       </header>
       <div className="listening-body">
-        {!segment && <p className="stage-status">这条没有逐句文稿</p>}
+        {!segment && <p className="stage-status">{t("listening.noTranscript")}</p>}
         {segment && revealed && (
           <div className="answer">
             {segment.speaker && <p className="speaker">{segment.speaker}</p>}
@@ -56,14 +66,14 @@ export function ListeningSheet({
         <div className="listening-actions">
           <div className="listening-pair">
             <button type="button" className="secondary-action" onClick={onPrev} disabled={index === 0}>
-              上一句
+              {t("listening.prevSentence")}
             </button>
             <button type="button" className="secondary-action" onClick={onPrimary}>
               {primary}
             </button>
           </div>
           <button type="button" className="primary-action" onClick={onReplay}>
-            重播
+            {t("listening.replay")}
           </button>
         </div>
       )}

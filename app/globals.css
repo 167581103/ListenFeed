@@ -340,8 +340,10 @@ body {
 }
 
 .account-actions,
-.pool-tabs {
+.pool-tabs,
+.language-options {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -351,15 +353,44 @@ body {
 
 .account-actions button,
 .pool-tabs button,
+.language-options button,
 .text-button,
 .token-block button {
   border: 1px solid var(--line);
   background: transparent;
   padding: 8px 12px;
+  cursor: pointer;
 }
 
-.pool-tabs button[aria-selected="true"] {
+.pool-tabs button[aria-selected="true"],
+.language-options button[aria-pressed="true"] {
   border-color: var(--ink);
+  color: var(--ink);
+}
+
+.language-options {
+  margin-top: 12px;
+}
+
+.language-options button {
+  font: inherit;
+  color: var(--muted);
+}
+
+.language-save-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.language-save-button {
+  margin-top: 0;
+}
+
+.language-save-button:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
 .text-button {

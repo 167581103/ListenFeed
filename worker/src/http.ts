@@ -20,20 +20,34 @@ export function withCors(response: Response, origin: string | null): Response {
   const allowed = allowOrigin(origin);
   if (allowed) {
     headers.set("Access-Control-Allow-Origin", allowed);
-    headers.set("Vary", "Origin");
+    const existingVary = headers.get("Vary");
+    if (!existingVary) {
+      headers.set("Vary", "Origin");
+    } else if (!existingVary.split(",").map((item) => item.trim().toLowerCase()).includes("origin")) {
+      headers.set("Vary", `${existingVary}, Origin`);
+    }
   }
   headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Protocol-Version");
-  headers.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
   headers.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, ETag");
   headers.set("Access-Control-Max-Age", "86400");
   return new Response(response.body, { status: response.status, headers });
 }
 
-export function json(body: unknown, origin: string | null, status = 200): Response {
+export function json(
+  body: unknown,
+  origin: string | null,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json; charset=utf-8",
+    ...extraHeaders,
+  };
   return withCors(
     new Response(JSON.stringify(body), {
       status,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
+      headers,
     }),
     origin,
   );

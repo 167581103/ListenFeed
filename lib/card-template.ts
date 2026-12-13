@@ -1,3 +1,5 @@
+import { LocalizedError } from "./i18n";
+
 export type CardRenderer = "choice" | "read";
 
 /** A layout document fetched from the template CDN (or same-origin /templates). */
@@ -24,7 +26,7 @@ export function loadCardTemplate(templateId: string, version: number): Promise<C
   const existing = cache.get(key);
   if (existing) return existing;
   const pending = fetch(templateUrl(templateId, version)).then(async (res) => {
-    if (!res.ok) throw new Error(`template ${key} failed (${res.status})`);
+    if (!res.ok) throw new LocalizedError("errors.templateFetchFailed", { key, status: res.status });
     return (await res.json()) as CardTemplate;
   });
   cache.set(key, pending);

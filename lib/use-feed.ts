@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FeedLatest, PublishedItem } from "./feed-types";
 import { fetchLatest, fetchPage, type FeedPool } from "./feed-source";
 import { pickNext, type SeenMap } from "./feed-select";
+import { LocalizedError } from "./i18n";
 import { loadSeen, markSeen } from "./seen-store";
 import { loadSession } from "./session-store";
 
@@ -21,7 +22,7 @@ export function useFeed(pool: FeedPool) {
   const [entries, setEntries] = useState<FeedEntry[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   // Mutable working state kept in refs so buffering doesn't churn React state.
   const poolRef = useRef<PublishedItem[]>([]);
@@ -142,14 +143,14 @@ export function useFeed(pool: FeedPool) {
       try {
         seenRef.current = loadSeen();
         await refreshLatest();
-        if (!latestRef.current) throw new Error("Feed index unavailable");
+        if (!latestRef.current) throw new LocalizedError("errors.feedIndexUnavailable");
         await loadNextPage();
         if (cancelled) return;
         await ensureBuffer(-1);
         if (cancelled) return;
         setReady(true);
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load feed");
+        if (!cancelled) setError(err);
       }
     })();
     return () => {

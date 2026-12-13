@@ -3,7 +3,15 @@
 import { useEffect, useState } from "react";
 import { apiBase } from "@/lib/api-base";
 import type { FeedPool } from "@/lib/feed-source";
+import {
+  LOCALE_LABELS,
+  LocalizedError,
+  SUPPORTED_LOCALES,
+  isMessageKey,
+  type Locale,
+} from "@/lib/i18n";
 import { clearSession, loadSession, saveSession, type SessionUser } from "@/lib/session-store";
+import { useI18n } from "./i18n-provider";
 
 type TokenRow = {
   id: string;
@@ -23,18 +31,37 @@ export function AccountSheet({
   onClose: () => void;
   onSelectPool: (pool: FeedPool) => void;
 }) {
+  const {
+    locale,
+    persistedLocale,
+    localeSource,
+    t,
+    formatError,
+    previewLocale,
+    revertLocalePreview,
+    saveLocale,
+    applyAccountLocale,
+  } = useI18n();
+
   const [user, setUser] = useState<SessionUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [tokens, setTokens] = useState<TokenRow[]>([]);
-  const [tokenName, setTokenName] = useState("外部 Agent");
+  const [tokenName, setTokenName] = useState(() => t("account.defaultTokenName"));
+  const [tokenNameEdited, setTokenNameEdited] = useState(false);
   const [publicWrite, setPublicWrite] = useState(false);
   const [freshToken, setFreshToken] = useState<string | null>(null);
+
+  const [draftLocale, setDraftLocale] = useState<Locale>(persistedLocale);
+  const [localeBusy, setLocaleBusy] = useState(false);
+  const [localeSaved, setLocaleSaved] = useState(false);
+  const [localeError, setLocaleError] = useState<unknown>(null);
+
   const [seenOpen, setSeenOpen] = useState(open);
   if (open !== seenOpen) {
     setSeenOpen(open);
@@ -43,8 +70,20 @@ export function AccountSheet({
       setUser(session?.user ?? null);
       setToken(session?.token ?? null);
       setError(null);
+      setDraftLocale(persistedLocale);
+      setLocaleSaved(false);
+      setLocaleError(null);
+      if (!tokenNameEdited) {
+        setTokenName(t("account.defaultTokenName"));
+      }
     }
   }
+
+  useEffect(() => {
+    if (!open && locale !== persistedLocale) {
+      revertLocalePreview();
+    }
+  }, [open, locale, persistedLocale, revertLocalePreview]);
 
   useEffect(() => {
     if (!open || !token || !apiBase()) return;
@@ -60,6 +99,38 @@ export function AccountSheet({
     };
   }, [open, token, freshToken]);
 
+  const handleClose = () => {
+    revertLocalePreview();
+    setDraftLocale(persistedLocale);
+    setLocaleError(null);
+    onClose();
+  };
+
+  const handleSelectLocale = (next: Locale) => {
+    setDraftLocale(next);
+    setLocaleSaved(false);
+    setLocaleError(null);
+    previewLocale(next);
+    if (!tokenNameEdited) {
+      setTokenName(t("account.defaultTokenName"));
+    }
+  };
+
+  const handleSaveLocale = async () => {
+    setLocaleBusy(true);
+    setLocaleError(null);
+    setLocaleSaved(false);
+    try {
+      const updatedUser = await saveLocale(draftLocale, token);
+      if (updatedUser) setUser(updatedUser);
+      setLocaleSaved(true);
+    } catch (err) {
+      setLocaleError(err);
+    } finally {
+      setLocaleBusy(false);
+    }
+  };
+
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -68,15 +139,19 @@ export function AccountSheet({
       const body = await postJson<{ token: string; user: SessionUser }>(path, {
         email,
         password,
-        ...(mode === "register" ? { displayName } : {}),
+        ...(mode === "register" ? { displayName, locale } : {}),
       });
-      if (!body.token || !body.user) throw new Error("账号服务没有返回登录态");
+      if (!body.token || !body.user) throw new LocalizedError("account.errors.noSession");
       saveSession(body.token, body.user);
       setUser(body.user);
       setToken(body.token);
       setPassword("");
+      if (body.user.locale) {
+        applyAccountLocale(body.user.locale);
+        setDraftLocale(body.user.locale);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "登录失败");
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -99,11 +174,12 @@ export function AccountSheet({
     try {
       const scopes = ["private:read", "private:write"];
       if (publicWrite) scopes.push("public:write", "public:publish");
-      const body = await postJson<{ token: string }>("/auth/tokens", { name: tokenName, scopes }, token);
-      if (!body.token) throw new Error("没有返回 Token");
+      const nameToUse = tokenNameEdited ? tokenName : t("account.defaultTokenName");
+      const body = await postJson<{ token: string }>("/auth/tokens", { name: nameToUse, scopes }, token);
+      if (!body.token) throw new LocalizedError("account.errors.noToken");
       setFreshToken(body.token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "没能生成 Token");
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -115,72 +191,124 @@ export function AccountSheet({
     setTokens((current) => current.filter((item) => item.id !== id));
   };
 
+  const languageHint = user
+    ? t("account.language.hintAccount")
+    : localeSource === "ip"
+      ? t("account.language.hintGuestIp")
+      : t("account.language.hintGuestSaved");
+
+  const localeDirty = draftLocale !== persistedLocale || (!user && localeSource !== "manual");
+
   return (
     <div className={`account-layer${open ? " open" : ""}`} aria-hidden={!open}>
-      <button type="button" className="account-scrim" aria-label="关闭账号与设置" onClick={onClose} />
-      <aside className="account-sheet" aria-label="账号与设置" onPointerDown={(event) => event.stopPropagation()}>
+      <button type="button" className="account-scrim" aria-label={t("account.closeLabel")} onClick={handleClose} />
+      <aside className="account-sheet" aria-label={t("account.sheetLabel")} onPointerDown={(event) => event.stopPropagation()}>
         <header className="account-head">
-          <h2>账号与设置</h2>
-          <button type="button" className="account-close" onClick={onClose}>
-            关闭
+          <h2>{t("account.title")}</h2>
+          <button type="button" className="account-close" onClick={handleClose}>
+            {t("account.close")}
           </button>
         </header>
+
+        <section className="language-block">
+          <p className="account-name">{t("account.language.title")}</p>
+          <p className="account-hint">{languageHint}</p>
+          <div className="language-options" role="group" aria-label={t("account.language.groupLabel")}>
+            {SUPPORTED_LOCALES.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={draftLocale === option}
+                onClick={() => handleSelectLocale(option)}
+              >
+                {LOCALE_LABELS[option]}
+              </button>
+            ))}
+          </div>
+          <div className="language-save-row">
+            <button
+              type="button"
+              className="text-button language-save-button"
+              disabled={localeBusy || (!localeDirty && localeSaved)}
+              onClick={() => void handleSaveLocale()}
+            >
+              {localeBusy ? t("account.language.saving") : t("account.language.save")}
+            </button>
+            {localeSaved && <span className="account-hint">{t("account.language.saved")}</span>}
+          </div>
+          {localeError !== null && (
+            <p className="form-error">{formatError(localeError, "account.language.saveFailed")}</p>
+          )}
+        </section>
 
         {user ? (
           <section>
             <p className="account-name">{user.displayName}</p>
             <p className="account-hint">{user.email}</p>
-            <p className="account-hint">私人音频和卡片只属于这个账号。别人注册后也看不到这里的内容。</p>
+            <p className="account-hint">{t("account.privateHint")}</p>
             <button type="button" className="text-button" onClick={() => void signOut()}>
-              退出
+              {t("account.signOut")}
             </button>
           </section>
         ) : (
           <section>
-            <p className="account-name">未登录</p>
-            <p className="account-hint">注册一个账号后，私人池会跟这个人走。现在只有你在用，以后每个账号仍然互相隔离。</p>
+            <p className="account-name">{t("account.signedOut")}</p>
+            <p className="account-hint">{t("account.guestHint")}</p>
             <form
-                className="account-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void submit();
-                }}
-              >
-                {mode === "register" && (
-                  <input aria-label="名字" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="名字" autoComplete="name" />
-                )}
-                <input aria-label="邮箱" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="邮箱" autoComplete="email" inputMode="email" />
+              className="account-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
+              {mode === "register" && (
                 <input
-                  aria-label="密码"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="密码"
-                  type="password"
-                  autoComplete={mode === "register" ? "new-password" : "current-password"}
+                  aria-label={t("account.displayName")}
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  placeholder={t("account.displayName")}
+                  autoComplete="name"
                 />
-                {error && <p className="form-error">{error}</p>}
-                <div className="account-actions">
-                  <button type="submit" disabled={busy}>
-                    {mode === "register" ? "注册" : "登录"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode(mode === "register" ? "login" : "register");
-                      setError(null);
-                    }}
-                  >
-                    {mode === "register" ? "已有账号" : "注册新账号"}
-                  </button>
-                </div>
-              </form>
+              )}
+              <input
+                aria-label={t("account.email")}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder={t("account.email")}
+                autoComplete="email"
+                inputMode="email"
+              />
+              <input
+                aria-label={t("account.password")}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder={t("account.password")}
+                type="password"
+                autoComplete={mode === "register" ? "new-password" : "current-password"}
+              />
+              {error !== null && <p className="form-error">{formatError(error, "account.errors.loginFailed")}</p>}
+              <div className="account-actions">
+                <button type="submit" disabled={busy}>
+                  {mode === "register" ? t("account.register") : t("account.login")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode(mode === "register" ? "login" : "register");
+                    setError(null);
+                  }}
+                >
+                  {mode === "register" ? t("account.switchToLogin") : t("account.switchToRegister")}
+                </button>
+              </div>
+            </form>
           </section>
         )}
 
         {user && (
           <section className="token-block">
-            <p className="account-name">MCP Token</p>
-            <p className="account-hint">明文只显示一次。外部 Agent 用它申请音频上传地址，再写入卡片 JSON。</p>
+            <p className="account-name">{t("account.mcpTokenTitle")}</p>
+            <p className="account-hint">{t("account.mcpTokenHint")}</p>
             <form
               className="account-form"
               onSubmit={(event) => {
@@ -188,15 +316,23 @@ export function AccountSheet({
                 void mintToken();
               }}
             >
-              <input aria-label="Token 名称" value={tokenName} onChange={(event) => setTokenName(event.target.value)} placeholder="Token 名称" />
+              <input
+                aria-label={t("account.tokenNamePlaceholder")}
+                value={tokenNameEdited ? tokenName : t("account.defaultTokenName")}
+                onChange={(event) => {
+                  setTokenNameEdited(true);
+                  setTokenName(event.target.value);
+                }}
+                placeholder={t("account.tokenNamePlaceholder")}
+              />
               {user.role === "owner" && (
                 <label className="account-check">
                   <input type="checkbox" checked={publicWrite} onChange={(event) => setPublicWrite(event.target.checked)} />
-                  允许写入并发布公共池
+                  {t("account.allowPublicWrite")}
                 </label>
               )}
               <button type="submit" disabled={busy}>
-                生成 Token
+                {t("account.mintToken")}
               </button>
             </form>
             {freshToken && <p className="token-once">{freshToken}</p>}
@@ -205,7 +341,7 @@ export function AccountSheet({
                 <li key={item.id}>
                   <span>{item.name}</span>
                   <button type="button" onClick={() => void revoke(item.id)}>
-                    吊销
+                    {t("account.revokeToken")}
                   </button>
                 </li>
               ))}
@@ -213,7 +349,7 @@ export function AccountSheet({
           </section>
         )}
 
-        {error && user && <p className="form-error">{error}</p>}
+        {error !== null && user && <p className="form-error">{formatError(error, "account.errors.mintFailed")}</p>}
       </aside>
     </div>
   );
@@ -231,9 +367,17 @@ async function postJson<T>(path: string, body: unknown, token?: string): Promise
       body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("连不上账号服务");
+    throw new LocalizedError("account.errors.unreachable");
   }
-  const payload = (await res.json().catch(() => ({}))) as { message?: string };
-  if (!res.ok) throw new Error(payload.message || "请求失败");
+  const payload = (await res.json().catch(() => ({}))) as {
+    message?: string;
+    details?: { messageKey?: unknown };
+  };
+  if (!res.ok) {
+    if (isMessageKey(payload.details?.messageKey)) {
+      throw new LocalizedError(payload.details.messageKey);
+    }
+    throw payload.message ? new Error(payload.message) : new LocalizedError("account.errors.requestFailed");
+  }
   return payload as T;
 }

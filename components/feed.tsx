@@ -10,6 +10,7 @@ import { useFeed } from "@/lib/use-feed";
 import { useFeedAudio } from "@/lib/use-feed-audio";
 import { AccountSheet } from "./account-sheet";
 import { FeedSurface } from "./feed-surface";
+import { useI18n } from "./i18n-provider";
 import { PoolBar } from "./pool-bar";
 
 const SNAP_TOLERANCE = 0.1;
@@ -110,6 +111,7 @@ function FeedScroller({
   scrollerRef: RefObject<HTMLDivElement | null>;
   onListeningApi: (api: ListeningApi | null) => void;
 }) {
+  const { t, formatError } = useI18n();
   const { entries, activeKey, ready, error, registerActive } = useFeed(pool);
 
   const activeIndex = entries.findIndex((entry) => entry.key === activeKey);
@@ -163,7 +165,7 @@ function FeedScroller({
   if (error) {
     return (
       <div className="feed-status">
-        <p>加载 Feed 失败：{error}</p>
+        <p>{t("feed.loadFailed", { error: formatError(error, "errors.feedLoadFailed") })}</p>
       </div>
     );
   }
@@ -171,7 +173,7 @@ function FeedScroller({
   if (!ready && entries.length === 0) {
     return (
       <div className="feed-status">
-        <p>正在加载…</p>
+        <p>{t("feed.loading")}</p>
       </div>
     );
   }
@@ -179,7 +181,7 @@ function FeedScroller({
   if (entries.length === 0) {
     return (
       <div className="feed-status">
-        <p>这个池还没有内容</p>
+        <p>{t("feed.empty")}</p>
       </div>
     );
   }
