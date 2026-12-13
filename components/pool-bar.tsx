@@ -5,6 +5,7 @@ import { apiBase } from "@/lib/api-base";
 import { feedAssetUrl, type FeedPool } from "@/lib/feed-source";
 import type { PoolIndexFile } from "@/lib/pool-snapshot";
 import { loadSession } from "@/lib/session-store";
+import { useI18n } from "./i18n-provider";
 
 export function PoolBar({
   pool,
@@ -17,6 +18,7 @@ export function PoolBar({
   onSelect: (pool: FeedPool) => void;
   onNeedLogin: () => void;
 }) {
+  const { t } = useI18n();
   const [index, setIndex] = useState<PoolIndexFile | null>(null);
 
   useEffect(() => {
@@ -47,12 +49,12 @@ export function PoolBar({
   };
 
   return (
-    <nav className="pool-bar" aria-label="快照池" onPointerDown={(event) => event.stopPropagation()}>
+    <nav className="pool-bar" aria-label={t("pool.navLabel")} onPointerDown={(event) => event.stopPropagation()}>
       <button type="button" aria-pressed={pool.visibility === "public"} onClick={() => chooseVisibility("public")}>
-        公共
+        {t("pool.public")}
       </button>
       <button type="button" aria-pressed={pool.visibility === "private"} onClick={() => chooseVisibility("private")}>
-        我的
+        {t("pool.private")}
       </button>
       <span className="pool-bar-rule" aria-hidden="true" />
       <button
@@ -60,7 +62,7 @@ export function PoolBar({
         aria-current={pool.slug === "all" ? "true" : undefined}
         onClick={() => onSelect({ visibility: pool.visibility, slug: "all" })}
       >
-        全部
+        {t("pool.all")}
       </button>
       {(index?.tags ?? []).map((tag) => (
         <button

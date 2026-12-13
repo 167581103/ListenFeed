@@ -1,4 +1,5 @@
 import { hashPassword, randomToken, sha256Hex, verifyPassword } from "../../lib/crypto-auth";
+import { normalizeLocale, type Locale } from "../../lib/i18n/locale";
 import type { Scope } from "../../lib/mcp-contract";
 import { SCOPES } from "../../lib/mcp-contract";
 import { one, rows, type Sql } from "./db";
@@ -10,6 +11,7 @@ export type Actor = {
   email: string | null;
   displayName: string;
   role: "owner" | "member";
+  locale: Locale | null;
   kind: "session" | "mcp";
   scopes: string[];
   tokenId?: string;
@@ -34,17 +36,18 @@ export async function register(sql: Sql, input: unknown) {
   const email = cleanEmail(body.email);
   const password = cleanPassword(body.password);
   const displayName = cleanName(body.displayName);
+  const locale = cleanOptionalLocale(body.locale);
   const passwordHash = await hashPassword(password);
   const existing = await one(sql, "SELECT id FROM users WHERE email = $1", [email]);
-  if (existing) throw new ApiError(409, "EMAIL_TAKEN", "这个邮箱已经注册了");
+  if (existing) throw new ApiError(409, "EMAIL_TAKEN", "This email is already registered", { messageKey: "auth.errors.emailTaken" });
   const count = await one(sql, "SELECT count(*)::int AS count FROM users");
   const role = Number(count?.count ?? 0) === 0 ? "owner" : "member";
   const user = await one(
     sql,
-    `INSERT INTO users (email, display_name, password_hash, role)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, email, display_name, role`,
-    [email, displayName, passwordHash, role],
+    `INSERT INTO users (email, display_name, password_hash, role, locale)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, email, display_name, role, locale`,
+    [email, displayName, passwordHash, role, locale],
   );
   if (!user) throw new ApiError(500, "INTERNAL", "Could not create the account");
   const token = await issueSession(sql, String(user.id));
@@ -55,14 +58,28 @@ export async function login(sql: Sql, input: unknown) {
   const body = asObject(input);
   const email = cleanEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";
-  const user = await one(sql, "SELECT id, email, display_name, role, password_hash FROM users WHERE email = $1", [email]);
+  const user = await one(sql, "SELECT id, email, display_name, role, locale, password_hash FROM users WHERE email = $1", [email]);
   const hash = typeof user?.password_hash === "string" ? user.password_hash : "pbkdf2$1$aaaa$aaaa";
   const matches = await verifyPassword(password, hash);
   if (!user || typeof user.password_hash !== "string" || !matches) {
-    throw new ApiError(401, "UNAUTHORIZED", "邮箱或密码不对");
+    throw new ApiError(401, "UNAUTHORIZED", "Invalid email or password", { messageKey: "auth.errors.invalidCredentials" });
   }
   const token = await issueSession(sql, String(user.id));
   return { token, user: publicUser(user) };
+}
+
+export async function updateUserPreferences(sql: Sql, userId: string, input: unknown) {
+  const body = asObject(input);
+  const locale = cleanRequiredLocale(body.locale);
+  const updated = await one(
+    sql,
+    `UPDATE users SET locale = $1
+      WHERE id = $2
+      RETURNING id, email, display_name, role, locale`,
+    [locale, userId],
+  );
+  if (!updated) throw new ApiError(404, "NOT_FOUND", "Account not found");
+  return { user: publicUser(updated) };
 }
 
 export async function logout(sql: Sql, request: Request): Promise<void> {
@@ -104,7 +121,7 @@ export async function listTokens(sql: Sql, userId: string) {
 export async function createToken(sql: Sql, actor: Actor, input: unknown) {
   const body = asObject(input);
   if (typeof body.name !== "string" || body.name.trim() === "" || body.name.length > 80) {
-    throw new ApiError(400, "INVALID_INPUT", "Token 名称需要 1–80 个字符");
+    throw new ApiError(400, "INVALID_INPUT", "Token name must be 1–80 characters", { messageKey: "auth.errors.invalidTokenName" });
   }
   const requested = parseRequestedScopes(body.scopes, actor.role);
   const token = randomToken("lf_tok_");
@@ -133,24 +150,25 @@ export async function revokeToken(sql: Sql, userId: string, tokenId: string): Pr
       RETURNING id`,
     [tokenId, userId],
   );
-  if (!updated) throw new ApiError(404, "NOT_FOUND", "Token 不存在");
+  if (!updated) throw new ApiError(404, "NOT_FOUND", "Token not found", { messageKey: "auth.errors.tokenNotFound" });
 }
 
 async function sessionActor(sql: Sql, token: string): Promise<Actor> {
   const row = await one(
     sql,
-    `SELECT u.id, u.email, u.display_name, u.role
+    `SELECT u.id, u.email, u.display_name, u.role, u.locale
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
     [await sha256Hex(token)],
   );
-  if (!row) throw new ApiError(401, "UNAUTHORIZED", "登录已过期");
+  if (!row) throw new ApiError(401, "UNAUTHORIZED", "Session expired", { messageKey: "auth.errors.sessionExpired" });
   return {
     id: String(row.id),
     email: typeof row.email === "string" ? row.email : null,
     displayName: String(row.display_name),
     role: row.role === "owner" ? "owner" : "member",
+    locale: normalizeLocale(row.locale),
     kind: "session",
     scopes: ["private:read"],
   };
@@ -159,7 +177,7 @@ async function sessionActor(sql: Sql, token: string): Promise<Actor> {
 async function mcpActor(sql: Sql, token: string): Promise<Actor> {
   const row = await one(
     sql,
-    `SELECT t.id AS token_id, t.scopes, u.id, u.email, u.display_name, u.role
+    `SELECT t.id AS token_id, t.scopes, u.id, u.email, u.display_name, u.role, u.locale
        FROM api_tokens t
        JOIN users u ON u.id = t.user_id
       WHERE t.token_hash = $1 AND t.revoked_at IS NULL
@@ -173,6 +191,7 @@ async function mcpActor(sql: Sql, token: string): Promise<Actor> {
     email: typeof row.email === "string" ? row.email : null,
     displayName: String(row.display_name),
     role: row.role === "owner" ? "owner" : "member",
+    locale: normalizeLocale(row.locale),
     kind: "mcp",
     scopes: asScopes(row.scopes),
     tokenId: String(row.token_id),
@@ -202,41 +221,66 @@ function publicUser(row: Record<string, unknown>) {
     email: String(row.email),
     displayName: String(row.display_name),
     role: row.role === "owner" ? "owner" : "member",
+    locale: normalizeLocale(row.locale),
   };
 }
 
 function cleanEmail(value: unknown): string {
   if (typeof value !== "string" || !EMAIL.test(value.trim().toLowerCase())) {
-    throw new ApiError(400, "INVALID_INPUT", "请填写有效的邮箱");
+    throw new ApiError(400, "INVALID_INPUT", "Please enter a valid email address", { messageKey: "auth.errors.invalidEmail" });
   }
   return value.trim().toLowerCase();
 }
 
 function cleanPassword(value: unknown): string {
   if (typeof value !== "string" || value.length < 8 || value.length > 200) {
-    throw new ApiError(400, "INVALID_INPUT", "密码至少 8 位");
+    throw new ApiError(400, "INVALID_INPUT", "Password must be at least 8 characters", { messageKey: "auth.errors.invalidPassword" });
   }
   return value;
 }
 
 function cleanName(value: unknown): string {
   if (typeof value !== "string" || value.trim() === "" || value.trim().length > 80) {
-    throw new ApiError(400, "INVALID_INPUT", "名字需要 1–80 个字符");
+    throw new ApiError(400, "INVALID_INPUT", "Display name must be 1–80 characters", { messageKey: "auth.errors.invalidDisplayName" });
   }
   return value.trim();
+}
+
+function cleanOptionalLocale(value: unknown): Locale | null {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = normalizeLocale(value);
+  if (!parsed) {
+    throw new ApiError(400, "INVALID_INPUT", "Unsupported language", { messageKey: "auth.errors.invalidLocale" });
+  }
+  return parsed;
+}
+
+function cleanRequiredLocale(value: unknown): Locale {
+  const parsed = normalizeLocale(value);
+  if (!parsed) {
+    throw new ApiError(400, "INVALID_INPUT", "Unsupported language", { messageKey: "auth.errors.invalidLocale" });
+  }
+  return parsed;
 }
 
 function parseRequestedScopes(value: unknown, role: Actor["role"]): Scope[] {
   const fallback: Scope[] = ["private:read", "private:write"];
   const requested = Array.isArray(value) && value.length > 0 ? value : fallback;
   if (requested.some((scope) => typeof scope !== "string" || !(SCOPES as readonly string[]).includes(scope))) {
-    throw new ApiError(400, "INVALID_INPUT", "scopes 只能是 private:read、private:write、public:write、public:publish");
+    throw new ApiError(
+      400,
+      "INVALID_INPUT",
+      "Scopes must be among private:read, private:write, public:write, public:publish",
+      { messageKey: "auth.errors.invalidScopes" },
+    );
   }
   const scopes = [...new Set(requested)] as Scope[];
   if (!scopes.includes("private:read")) scopes.unshift("private:read");
   const publicScope = scopes.some((scope) => scope === "public:write" || scope === "public:publish");
   if (publicScope && role !== "owner") {
-    throw new ApiError(403, "FORBIDDEN_SCOPE", "只有第一个账号可以签发公共池 Token");
+    throw new ApiError(403, "FORBIDDEN_SCOPE", "Only the owner account can mint public pool tokens", {
+      messageKey: "auth.errors.ownerOnlyPublicToken",
+    });
   }
   return scopes;
 }

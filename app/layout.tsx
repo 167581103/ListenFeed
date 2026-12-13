@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
+import { I18nProvider } from "@/components/i18n-provider";
 import "./globals.css";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
@@ -50,7 +51,9 @@ export default function RootLayout({
           <link key={`dns-${origin}`} rel="dns-prefetch" href={origin} />
         ))}
       </head>
-      <body className={geist.variable}>{children}</body>
+      <body className={geist.variable}>
+        <I18nProvider>{children}</I18nProvider>
+      </body>
     </html>
   );
 }

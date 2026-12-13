@@ -6,6 +6,7 @@ import type { PublishedItem } from "@/lib/feed-types";
 import { createListeningSegments } from "@/lib/listening-segments";
 import type { FeedAudioController } from "@/lib/use-feed-audio";
 import { CardStage } from "./card-stage";
+import { useI18n } from "./i18n-provider";
 import { ListeningSheet } from "./listening-sheet";
 
 export function FeedSurface({
@@ -25,6 +26,7 @@ export function FeedSurface({
   onCloseListening: () => void;
   onListeningApi: (api: { enter: () => void; leave: () => void } | null) => void;
 }) {
+  const { t } = useI18n();
   const card = useMemo(() => toCardInstance(item), [item]);
   const segments = useMemo(
     () => createListeningSegments(item.transcript, item.durationMs),
@@ -114,7 +116,7 @@ export function FeedSurface({
       <div className="surface-main">
         <header className="surface-top">
           <button type="button" className="account-entry" onClick={onOpenAccount}>
-            账号
+            {t("surface.account")}
           </button>
           <span className="card-id" title={item.id}>#{item.seq}</span>
         </header>
@@ -151,7 +153,13 @@ export function FeedSurface({
           type="button"
           className={`replay${showPlayBlocked ? " blocked" : ""}`}
           onClick={showPlayBlocked ? resumePlayback : listeningOpen ? replaySentence : replayFull}
-          aria-label={showPlayBlocked ? "播放音频" : listeningOpen ? "重播当前句" : "Replay audio"}
+          aria-label={
+            showPlayBlocked
+              ? t("surface.playAudio")
+              : listeningOpen
+                ? t("surface.replaySentence")
+                : t("surface.replayAudio")
+          }
         >
           {showPlayBlocked ? (
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
