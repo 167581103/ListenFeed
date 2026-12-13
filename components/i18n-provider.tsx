@@ -22,15 +22,10 @@ import {
   type MessageKey,
   type TranslationParams,
 } from "@/lib/i18n";
-import {
-  loadGuestIpLocale,
-  loadSavedLocale,
-  saveGuestIpLocale,
-  saveLocalLocale,
-} from "@/lib/i18n/store";
+import { loadSavedLocale, saveLocalLocale } from "@/lib/i18n/store";
 import { loadSession, updateSessionUser, type SessionUser } from "@/lib/session-store";
 
-export type ActiveLocaleSource = "account" | "manual" | "ip" | "default";
+export type ActiveLocaleSource = "account" | "manual" | "default";
 
 type I18nContextValue = {
   locale: Locale;
@@ -72,37 +67,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       const session = loadSession();
       const savedLocal = loadSavedLocale();
 
-      const detectGuestLocale = async () => {
-        const cachedIp = loadGuestIpLocale();
-        if (cachedIp && !userInteractedRef.current) {
-          commitLocale(cachedIp, "ip");
-        } else if (!userInteractedRef.current) {
-          const browserGuess = normalizeLocale(navigator.language);
-          if (browserGuess) commitLocale(browserGuess, "default");
-        }
-
-        try {
-          const res = await fetch(`${apiBase()}/locale`, { cache: "no-store" });
-          if (!res.ok || cancelled || userInteractedRef.current) return;
-          const body = (await res.json()) as { locale?: unknown; source?: unknown };
-          const detected = normalizeLocale(body.locale);
-          if (!detected || cancelled || userInteractedRef.current) return;
-          const nextSource: ActiveLocaleSource = body.source === "ip" ? "ip" : "default";
-          if (nextSource === "ip") saveGuestIpLocale(detected);
-          commitLocale(detected, nextSource);
-        } catch {
-          // Keep browser/default fallback when the locale endpoint is unreachable.
-        }
-      };
+      if (session?.user.locale) {
+        commitLocale(session.user.locale, "account");
+      } else if (savedLocal) {
+        commitLocale(savedLocal, "manual");
+      }
 
       if (session) {
-        if (session.user.locale) {
-          commitLocale(session.user.locale, "account");
-        } else if (savedLocal) {
-          commitLocale(savedLocal, "manual");
-        } else {
-          await detectGuestLocale();
-        }
 
         try {
           const res = await fetch(`${apiBase()}/auth/me`, {
@@ -121,10 +92,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         } catch {
           // Ignore background sync failures.
         }
-      } else if (savedLocal) {
-        commitLocale(savedLocal, "manual");
-      } else {
-        await detectGuestLocale();
       }
     };
 

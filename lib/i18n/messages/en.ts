@@ -54,9 +54,9 @@ export const en: MessageCatalog = {
 
   "account.language.title": "Language",
   "account.language.groupLabel": "Interface language",
-  "account.language.hintAccount": "Switch and save to sync your language preference with this account.",
-  "account.language.hintGuestIp": "Detected from your IP address. You can switch and save a preferred language.",
-  "account.language.hintGuestSaved": "Saved in this browser. Sign in to sync with your account.",
+  "account.language.hintDefault": "English is the default language. 简体中文 and 日本語 are optional.",
+  "account.language.hintSaved": "English is the default language. 简体中文 and 日本語 are optional. The current choice is stored in this browser.",
+  "account.language.hintAccount": "English is the default language. 简体中文 and 日本語 are optional. The current choice is stored on this account.",
   "account.language.save": "Save language",
   "account.language.saving": "Saving…",
   "account.language.saved": "Saved",

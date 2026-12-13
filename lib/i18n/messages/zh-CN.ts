@@ -52,9 +52,9 @@ export const zhCN = {
 
   "account.language.title": "语言",
   "account.language.groupLabel": "界面语言",
-  "account.language.hintAccount": "切换后点击保存，会同步到当前账号。",
-  "account.language.hintGuestIp": "当前根据入口 IP 自动识别，也可以手动切换并保存。",
-  "account.language.hintGuestSaved": "已保存在当前浏览器，登录后可同步到账号。",
+  "account.language.hintDefault": "默认语言是英语。简体中文和日本語是可选项。",
+  "account.language.hintSaved": "默认语言是英语。简体中文和日本語是可选项。当前选择记在这台浏览器上。",
+  "account.language.hintAccount": "默认语言是英语。简体中文和日本語是可选项。当前选择记在这个账号上。",
   "account.language.save": "保存语言",
   "account.language.saving": "保存中…",
   "account.language.saved": "已保存",

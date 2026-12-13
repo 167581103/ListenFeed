@@ -1,4 +1,4 @@
-export const SUPPORTED_LOCALES = ["zh-CN", "en", "ja"] as const;
+export const SUPPORTED_LOCALES = ["en", "zh-CN", "ja"] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 

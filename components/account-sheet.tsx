@@ -193,11 +193,11 @@ export function AccountSheet({
 
   const languageHint = user
     ? t("account.language.hintAccount")
-    : localeSource === "ip"
-      ? t("account.language.hintGuestIp")
-      : t("account.language.hintGuestSaved");
+    : localeSource === "manual"
+      ? t("account.language.hintSaved")
+      : t("account.language.hintDefault");
 
-  const localeDirty = draftLocale !== persistedLocale || (!user && localeSource !== "manual");
+  const localeDirty = draftLocale !== persistedLocale;
 
   return (
     <div className={`account-layer${open ? " open" : ""}`} aria-hidden={!open}>
