@@ -67,12 +67,15 @@ export function toPublishableItem(row: Record<string, unknown>): PublishableItem
   const options = (row.options as ListeningOption[] | null) ?? [];
   const question =
     typeof cardData?.title === "string" && cardData.title !== "" ? cardData.title : String(row.question ?? "");
+  const presentationNotes = presentationNotesFrom(cardData);
   const notes =
     typeof cardData?.notes === "string"
       ? cardData.notes
-      : learningMode === "sentence-listening" && typeof row.explanation === "string" && row.explanation !== ""
-        ? row.explanation
-        : undefined;
+      : presentationNotes !== undefined
+        ? presentationNotes
+        : learningMode === "sentence-listening" && typeof row.explanation === "string" && row.explanation !== ""
+          ? row.explanation
+          : undefined;
 
   const features: FeedItemFeatures = {
     level: stringOrUndefined(row.level),
@@ -123,6 +126,11 @@ export function toPublishableItem(row: Record<string, unknown>): PublishableItem
     ownerId,
     tagSlugs: tagList(row.tag_slugs),
   };
+}
+
+function presentationNotesFrom(data: Record<string, unknown> | null): string | undefined {
+  const presentation = asRecord(data?.presentation);
+  return typeof presentation?.notes === "string" ? presentation.notes : undefined;
 }
 
 function optionsFrom(data: Record<string, unknown> | null, fallback: ListeningOption[]): ListeningOption[] {

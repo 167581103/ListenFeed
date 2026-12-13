@@ -16,6 +16,7 @@ export function FeedSurface({
   audio,
   onOpenAccount,
   onCloseListening,
+  onOpenListening,
   onListeningApi,
 }: {
   item: PublishedItem;
@@ -24,6 +25,7 @@ export function FeedSurface({
   audio: FeedAudioController;
   onOpenAccount: () => void;
   onCloseListening: () => void;
+  onOpenListening: () => void;
   onListeningApi: (api: { enter: () => void; leave: () => void } | null) => void;
 }) {
   const { t } = useI18n();
@@ -93,6 +95,13 @@ export function FeedSurface({
     playSegment(nextIndex);
   };
 
+  const jumpToSentence = (sentenceIndex: number) => {
+    const next = clampSentenceIndex(sentenceIndex, segments.length);
+    indexRef.current = next;
+    setIndex(next);
+    onOpenListening();
+  };
+
   const onPrimary = () => {
     if (understood.includes(index)) {
       if (index >= segments.length - 1) {
@@ -122,7 +131,7 @@ export function FeedSurface({
         </header>
 
         <div className="surface-stage">
-          <CardStage card={card} progress={progress} />
+          <CardStage card={card} progress={progress} onJumpToSentence={jumpToSentence} />
         </div>
 
         {listeningOpen && (
@@ -175,4 +184,12 @@ export function FeedSurface({
       </div>
     </article>
   );
+}
+
+function clampSentenceIndex(sentenceIndex: number, length: number): number {
+  if (length <= 0) return 0;
+  const index = Number.isFinite(sentenceIndex) ? Math.trunc(sentenceIndex) : 0;
+  if (index < 0) return 0;
+  if (index >= length) return length - 1;
+  return index;
 }

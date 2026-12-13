@@ -32,6 +32,11 @@ export function Feed() {
     listeningApi.current = api;
   }, []);
 
+  const openListening = useCallback(() => {
+    listeningApi.current?.enter();
+    setPanel("listening");
+  }, []);
+
   const choosePool = (next: FeedPool) => {
     savePool(next);
     setPool(next);
@@ -61,10 +66,7 @@ export function Feed() {
     const dx = event.clientX - gesture.x;
     const target = swipeTarget(dx, gesture.axis, panel);
     if (target === "account") setPanel("account");
-    if (target === "listening") {
-      listeningApi.current?.enter();
-      setPanel("listening");
-    }
+    if (target === "listening") openListening();
     if (target === "close") {
       if (panel === "listening") listeningApi.current?.leave();
       setPanel("main");
@@ -93,6 +95,7 @@ export function Feed() {
         setPanel={setPanel}
         scrollerRef={scrollerRef}
         onListeningApi={onListeningApi}
+        onOpenListening={openListening}
       />
     </div>
   );
@@ -104,12 +107,14 @@ function FeedScroller({
   setPanel,
   scrollerRef,
   onListeningApi,
+  onOpenListening,
 }: {
   pool: FeedPool;
   panel: ShellPanel;
   setPanel: (panel: ShellPanel) => void;
   scrollerRef: RefObject<HTMLDivElement | null>;
   onListeningApi: (api: ListeningApi | null) => void;
+  onOpenListening: () => void;
 }) {
   const { t, formatError } = useI18n();
   const { entries, activeKey, ready, error, registerActive } = useFeed(pool);
@@ -201,6 +206,7 @@ function FeedScroller({
               audio={audio}
               onOpenAccount={() => setPanel("account")}
               onCloseListening={() => setPanel("main")}
+              onOpenListening={onOpenListening}
               onListeningApi={onListeningApi}
             />
           </div>

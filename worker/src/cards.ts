@@ -232,9 +232,9 @@ async function writeCard(
     [tool.externalId, tool.visibility, ownerId],
   );
   const title = String(tool.data.title ?? tool.externalId);
-  const notes = typeof tool.data.notes === "string" ? tool.data.notes : "";
+  const notes = cardNotes(tool.data);
   const level = tool.features.level ?? "A1";
-  const mode = tool.templateId === "read" ? "sentence-listening" : "quiz";
+  const mode = cardLearningMode(tool);
   const sourceMeta = tool.source ? { agent: tool.source.agent ?? null, url: tool.source.url ?? null } : null;
   if (!existing) {
     const slug = tool.visibility === "private" ? `p:${actorId}:${tool.externalId}` : `pub:${tool.externalId}`;
@@ -392,6 +392,21 @@ async function findPool(sql: Sql, visibility: string, ownerId: string | null, sl
       WHERE visibility = $1 AND slug = $2 AND owner_id IS NOT DISTINCT FROM $3::uuid`,
     [visibility, slug, ownerId],
   );
+}
+
+function cardNotes(data: Record<string, unknown>): string {
+  if (typeof data.notes === "string") return data.notes;
+  const presentation = data.presentation;
+  if (!presentation || typeof presentation !== "object" || Array.isArray(presentation)) return "";
+  const notes = (presentation as Record<string, unknown>).notes;
+  return typeof notes === "string" ? notes : "";
+}
+
+function cardLearningMode(tool: UpsertTool): "quiz" | "sentence-listening" {
+  if (tool.templateId === "read") return "sentence-listening";
+  if (tool.templateId !== "composite") return "quiz";
+  const tasks = tool.data.tasks;
+  return Array.isArray(tasks) && tasks.length > 0 ? "quiz" : "sentence-listening";
 }
 
 function isUnique(error: unknown): boolean {

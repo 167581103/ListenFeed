@@ -19,6 +19,15 @@ export const en: MessageCatalog = {
   "card.templateLoading": "Loading card template…",
   "card.unknownTemplate": "Unknown card template: {renderer}",
 
+  "composite.step": "{current} / {total}",
+  "composite.listenFirst": "Listen to the audio first",
+  "composite.next": "Next",
+  "composite.done": "Done",
+  "composite.focusSentence": "Listen to sentence {n}",
+  "composite.submit": "Submit",
+  "composite.taskLabel": "Practice",
+  "composite.blank": "Blank {n}",
+
   "listening.sectionLabel": "Sentence listening",
   "listening.back": "Back",
   "listening.sentenceProgress": "Sentence {current}/{total}",

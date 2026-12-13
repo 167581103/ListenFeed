@@ -17,6 +17,15 @@ export const zhCN = {
   "card.templateLoading": "正在加载卡片模板…",
   "card.unknownTemplate": "不认识的卡片模板：{renderer}",
 
+  "composite.step": "{current} / {total}",
+  "composite.listenFirst": "先听音频",
+  "composite.next": "下一步",
+  "composite.done": "做完了",
+  "composite.focusSentence": "精听第 {n} 句",
+  "composite.submit": "提交",
+  "composite.taskLabel": "练习",
+  "composite.blank": "第 {n} 空",
+
   "listening.sectionLabel": "精听",
   "listening.back": "返回",
   "listening.sentenceProgress": "第 {current}/{total} 句",

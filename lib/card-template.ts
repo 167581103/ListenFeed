@@ -1,6 +1,6 @@
 import { LocalizedError } from "./i18n";
 
-export type CardRenderer = "choice" | "read";
+export type CardRenderer = "choice" | "read" | "composite";
 
 /** A layout document fetched from the template CDN (or same-origin /templates). */
 export type CardTemplate = {

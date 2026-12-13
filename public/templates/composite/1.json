@@ -1,0 +1,10 @@
+{
+  "template_id": "composite",
+  "version": 1,
+  "renderer": "composite",
+  "binds": {
+    "title": "title",
+    "presentation": "presentation",
+    "tasks": "tasks"
+  }
+}

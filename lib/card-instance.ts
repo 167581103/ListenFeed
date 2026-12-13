@@ -1,4 +1,5 @@
 import type { PublishedItem } from "./feed-types";
+import { isTemplateId } from "./template-schemas";
 
 /**
  * What one feed slide hands to a card template.
@@ -30,11 +31,7 @@ export function toCardInstance(item: PublishedItem): CardInstance {
     durationMs: item.durationMs,
     audio: item.audio,
   };
-  if (
-    item.data &&
-    (item.templateId === "choice" || item.templateId === "read") &&
-    item.templateVersion != null
-  ) {
+  if (item.data && item.templateId && isTemplateId(item.templateId) && item.templateVersion != null) {
     return {
       ...base,
       templateId: item.templateId,

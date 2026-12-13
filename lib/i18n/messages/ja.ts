@@ -19,6 +19,15 @@ export const ja: MessageCatalog = {
   "card.templateLoading": "カードテンプレートを読み込み中…",
   "card.unknownTemplate": "不明なカードテンプレート：{renderer}",
 
+  "composite.step": "{current} / {total}",
+  "composite.listenFirst": "先に音声を聞く",
+  "composite.next": "次へ",
+  "composite.done": "完了",
+  "composite.focusSentence": "{n}文目を精聴",
+  "composite.submit": "提出",
+  "composite.taskLabel": "練習",
+  "composite.blank": "空欄{n}",
+
   "listening.sectionLabel": "精聴",
   "listening.back": "戻る",
   "listening.sentenceProgress": "{current}/{total} 文目",

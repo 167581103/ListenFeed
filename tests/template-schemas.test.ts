@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateTemplateData } from "../lib/template-schemas";
+import { templateCatalog, validateTemplateData } from "../lib/template-schemas";
 
 test("choice data requires a matching answer", () => {
   const result = validateTemplateData("choice", 1, {
@@ -24,5 +24,215 @@ test("read data normalizes missing terms", () => {
   if (result.ok) {
     const blocks = result.data.blocks as { terms: string[] }[];
     assert.deepEqual(blocks[0].terms, []);
+  }
+});
+
+function choiceTask(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    kind: "single_choice",
+    prompt: "Where?",
+    options: [
+      { id: "a", label: "Cafe" },
+      { id: "b", label: "Station" },
+    ],
+    answerId: "a",
+    ...extra,
+  };
+}
+
+function clozeTask(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    kind: "cloze",
+    prompt: "Fill in.",
+    segments: [
+      { type: "text", value: "Coffee, " },
+      { type: "blank", id: `${id}-blank`, answer: "please", choices: ["please", "station"] },
+    ],
+    ...extra,
+  };
+}
+
+test("composite brief defaults to empty blocks and tasks", () => {
+  const result = validateTemplateData("composite", 1, {
+    title: "Hello",
+    extra: true,
+    presentation: { kind: "brief", summary: "A short lead.", unused: 1 },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(Object.keys(result.data).sort(), ["presentation", "tasks", "title"]);
+  assert.deepEqual(result.data.presentation, {
+    kind: "brief",
+    summary: "A short lead.",
+    blocks: [],
+    hideTranslationBeforeDone: false,
+  });
+  assert.deepEqual(result.data.tasks, []);
+});
+
+test("composite normalizes both task kinds and strips unknown fields", () => {
+  const result = validateTemplateData("composite", 1, {
+    title: "Ordering coffee",
+    presentation: {
+      kind: "dialogue",
+      blocks: [
+        { speaker: "A", text: "Coffee, please.", translation: "请给我咖啡。", terms: ["coffee"], extra: 1 },
+        { text: "Here you are." },
+      ],
+      hideTranslationBeforeDone: true,
+      notes: "点单",
+    },
+    tasks: [choiceTask("where", { evidenceSentenceIndex: 0, hint: "nope" }), clozeTask("order")],
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const presentation = result.data.presentation as { blocks: { terms: string[]; speaker?: string }[]; notes: string };
+  assert.deepEqual(presentation.blocks[0].terms, ["coffee"]);
+  assert.equal(presentation.blocks[0].speaker, "A");
+  assert.deepEqual(presentation.blocks[1], { text: "Here you are.", terms: [] });
+  assert.equal("extra" in (presentation.blocks[0] as object), false);
+  const tasks = result.data.tasks as { id: string; kind: string; revealMode: string; revealRatio: number; hint?: string }[];
+  assert.equal(tasks[0].revealMode, "at_ratio");
+  assert.equal(tasks[0].revealRatio, 0.68);
+  assert.equal(tasks[0].hint, undefined);
+  assert.equal(tasks[1].kind, "cloze");
+  assert.equal(tasks[1].revealMode, "before");
+});
+
+test("composite rejects kinds outside the whitelist", () => {
+  const result = validateTemplateData("composite", 1, {
+    title: "T",
+    presentation: { kind: "speech" },
+    tasks: [{ id: "t", kind: "dictation", prompt: "Say it" }],
+  });
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.ok(result.errors.some((error) => error.path === "data.presentation.kind"));
+  assert.ok(result.errors.some((error) => error.path === "data.tasks.0.kind"));
+});
+
+test("composite tasks are capped at 3 and article blocks are required", () => {
+  const result = validateTemplateData("composite", 1, {
+    title: "T",
+    presentation: { kind: "article" },
+    tasks: [choiceTask("a"), choiceTask("b"), choiceTask("c"), choiceTask("d")],
+  });
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.ok(result.errors.some((error) => error.path === "data.presentation.blocks"));
+  assert.ok(result.errors.some((error) => error.path === "data.tasks" && error.message.includes("3")));
+});
+
+test("composite collects choice, cloze, and duplicate-id errors together", () => {
+  const result = validateTemplateData("composite", 1, {
+    title: " ",
+    presentation: { kind: "dialogue", blocks: [{ text: "" }] },
+    tasks: [
+      {
+        id: "same",
+        kind: "single_choice",
+        prompt: "",
+        revealMode: "during",
+        revealRatio: 2,
+        evidenceSentenceIndex: -1,
+        options: [{ id: "a", label: "Only" }, { id: "a", label: "Again" }],
+        answerId: "missing",
+      },
+      {
+        id: "same",
+        kind: "cloze",
+        prompt: "Fill",
+        segments: [
+          { type: "text", value: "x" },
+          { type: "blank", id: "b", answer: "yes", choices: ["no"] },
+          { type: "blank", id: "b", answer: "", choices: ["yes", "yes", "no"] },
+          { type: "other" },
+        ],
+      },
+    ],
+  });
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  const paths = result.errors.map((error) => error.path);
+  for (const path of [
+    "data.title",
+    "data.presentation.blocks.0.text",
+    "data.tasks.0.prompt",
+    "data.tasks.0.revealMode",
+    "data.tasks.0.revealRatio",
+    "data.tasks.0.evidenceSentenceIndex",
+    "data.tasks.0.options.1.id",
+    "data.tasks.0.answerId",
+    "data.tasks.1.id",
+    "data.tasks.1.segments.1.choices",
+    "data.tasks.1.segments.2.id",
+    "data.tasks.1.segments.2.answer",
+    "data.tasks.1.segments.2.choices.1",
+    "data.tasks.1.segments.3.type",
+  ]) {
+    assert.ok(paths.includes(path), path);
+  }
+});
+
+test("composite cloze rejects a missing answer and too many blanks", () => {
+  const missing = validateTemplateData("composite", 1, {
+    title: "T",
+    presentation: { kind: "brief" },
+    tasks: [
+      clozeTask("gap", {
+        segments: [{ type: "blank", id: "b", answer: "please", choices: ["thanks", "station"] }],
+      }),
+    ],
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.ok(missing.errors.some((error) => error.path === "data.tasks.0.segments.0.choices"));
+
+  const blanks = Array.from({ length: 6 }, (_, index) => ({
+    type: "blank",
+    id: `b${index}`,
+    answer: "please",
+    choices: ["please", "station"],
+  }));
+  const tooMany = validateTemplateData("composite", 1, {
+    title: "T",
+    presentation: { kind: "brief" },
+    tasks: [clozeTask("gap", { segments: blanks })],
+  });
+  assert.equal(tooMany.ok, false);
+  if (!tooMany.ok) {
+    assert.ok(tooMany.errors.some((error) => error.path === "data.tasks.0.segments" && error.message.includes("1 to 5")));
+  }
+});
+
+test("composite single_choice options stay between 2 and 6", () => {
+  const one = validateTemplateData("composite", 1, {
+    title: "T",
+    presentation: { kind: "brief" },
+    tasks: [choiceTask("q", { options: [{ id: "a", label: "A" }], answerId: "a" })],
+  });
+  assert.equal(one.ok, false);
+  if (!one.ok) assert.ok(one.errors.some((error) => error.path === "data.tasks.0.options"));
+
+  const seven = Array.from({ length: 7 }, (_, index) => ({ id: `o${index}`, label: `L${index}` }));
+  const many = validateTemplateData("composite", 1, {
+    title: "T",
+    presentation: { kind: "brief" },
+    tasks: [choiceTask("q", { options: seven, answerId: "o0" })],
+  });
+  assert.equal(many.ok, false);
+  if (!many.ok) assert.ok(many.errors.some((error) => error.path === "data.tasks.0.options"));
+});
+
+test("catalog examples match their schemas", () => {
+  const catalog = templateCatalog() as { templates: { templateId: string; version: number; example: unknown }[] };
+  assert.deepEqual(
+    catalog.templates.map((entry) => entry.templateId),
+    ["choice", "read", "composite"],
+  );
+  for (const entry of catalog.templates) {
+    const result = validateTemplateData(entry.templateId, entry.version, entry.example);
+    assert.equal(result.ok, true, JSON.stringify(result));
   }
 });

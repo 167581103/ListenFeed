@@ -1,4 +1,4 @@
-import { validateLevel, validateTemplateData, type FieldError } from "./template-schemas";
+import { validateLevel, validateTemplateData, type FieldError, type TemplateId } from "./template-schemas";
 import type { TranscriptLine } from "./feed-types";
 
 export const AUDIO_BYTE_LIMIT = 25 * 1024 * 1024;
@@ -41,7 +41,7 @@ export type ParsedTool =
       externalId: string;
       visibility: Visibility;
       tags: string[];
-      templateId: "choice" | "read";
+      templateId: TemplateId;
       templateVersion: 1;
       audioAssetId: string;
       data: Record<string, unknown>;
@@ -214,6 +214,10 @@ function parseUpsert(args: Record<string, unknown>): { ok: true; tool: ParsedToo
   if (!tags.ok) return tags;
   const transcript = parseTranscript(args.transcript);
   if (!transcript.ok) return transcript;
+  if (args.templateId === "composite") {
+    const details = compositeEvidenceErrors(schema.data, transcript.lines.length);
+    if (details.length > 0) return fail("INVALID_TEMPLATE_DATA", "card data does not match the template", false, details);
+  }
   const levelError = validateLevel(asObject(args.features)?.level);
   if (levelError) return fail("INVALID_INPUT", levelError);
   const features = asObject(args.features) ?? {};
@@ -230,7 +234,7 @@ function parseUpsert(args: Record<string, unknown>): { ok: true; tool: ParsedToo
       externalId: args.externalId,
       visibility,
       tags: tags.tags,
-      templateId: args.templateId as "choice" | "read",
+      templateId: args.templateId as TemplateId,
       templateVersion: 1,
       audioAssetId: args.audioAssetId,
       data: schema.data,
@@ -245,6 +249,21 @@ function parseUpsert(args: Record<string, unknown>): { ok: true; tool: ParsedToo
       createMissingTags: args.createMissingTags === true,
     },
   };
+}
+
+function compositeEvidenceErrors(data: Record<string, unknown>, transcriptLength: number): FieldError[] {
+  if (!Array.isArray(data.tasks)) return [];
+  const errors: FieldError[] = [];
+  for (const [index, task] of data.tasks.entries()) {
+    if (!task || typeof task !== "object") continue;
+    const value = (task as Record<string, unknown>).evidenceSentenceIndex;
+    if (typeof value !== "number" || value < transcriptLength) continue;
+    errors.push({
+      path: `data.tasks.${index}.evidenceSentenceIndex`,
+      message: `evidenceSentenceIndex must be less than transcript length (${transcriptLength})`,
+    });
+  }
+  return errors;
 }
 
 function parsePublish(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {

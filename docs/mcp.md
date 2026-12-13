@@ -168,7 +168,7 @@ upsert_card ── status = published ──► 快照 latest.json
 
 `audioAssetId` 为 uuid。它必须属于同一 `visibility` 和当前用户，且 mp3 已在 R2、大小等于登记的 `byteSize`。否则 `code` 为 `AUDIO_NOT_UPLOADED` 或 `FORBIDDEN_SCOPE`。
 
-`templateId` 为 `choice` 或 `read`。`templateVersion` 为 `1`。
+`templateId` 为 `choice`、`read` 或 `composite`。`templateVersion` 为 `1`。
 
 `data` 与 `transcript` 的 JSON 合计不超过 256 KB。超出时 `code` 为 `PAYLOAD_TOO_LARGE`。
 
@@ -188,6 +188,40 @@ upsert_card ── status = published ──► 快照 latest.json
 | `title` | 非空字符串 |
 | `blocks` | 至少 1 项。每项 `text` 为非空字符串。`speaker`、`translation` 缺省为空。`terms` 缺省为 `[]`，有值时每项为非空字符串 |
 | `notes` | 缺省为空字符串 |
+
+`composite` 的 `data`：
+
+| 字段 | 约束 |
+| --- | --- |
+| `title` | 非空字符串 |
+| `presentation` | 对象。`kind` 为 `brief`、`article`、`dialogue`。`summary` 可选。`blocks`：`article` 与 `dialogue` 至少 1 项；`brief` 缺省 `[]`。每项 `text` 为非空字符串。`speaker`、`translation` 可选。`terms` 缺省 `[]`，有值时每项为非空字符串。`hideTranslationBeforeDone` 缺省 `false`。`notes` 可选 |
+| `tasks` | 缺省 `[]`，最多 3 项 |
+
+`tasks` 的每一项：
+
+| 字段 | 约束 |
+| --- | --- |
+| `id` | 非空字符串。同一张卡内不重复 |
+| `kind` | `single_choice` 或 `cloze` |
+| `prompt` | 非空字符串 |
+| `revealMode` | `before`、`at_ratio`、`after`。缺省：`single_choice` 为 `at_ratio`，`cloze` 为 `before` |
+| `revealRatio` | 缺省 `0.68`。有值时为 0 到 1 的数 |
+| `evidenceSentenceIndex` | 可选。有值时为非负整数，且小于 `transcript` 的长度 |
+
+`kind` 为 `single_choice` 时：
+
+| 字段 | 约束 |
+| --- | --- |
+| `options` | 2 到 6 项。每项有非空 `id`、`label`。`id` 不重复 |
+| `answerId` | 等于某个 `options[].id` |
+
+`kind` 为 `cloze` 时，`segments` 为非空数组。每项是 `{ "type": "text", "value": string }`，或 `{ "type": "blank", "id", "answer", "choices" }`。`blank` 为 1 到 5 个。`id` 非空，且在该题内不重复。`answer` 非空。`choices` 为 2 到 6 个非空字符串，不重复，且包含 `answer`。
+
+`evidenceSentenceIndex` 大于或等于 `transcript` 长度时，`code` 为 `INVALID_TEMPLATE_DATA`。`details[].path` 为 `data.tasks.{下标}.evidenceSentenceIndex`。
+
+写入 `learning_mode`：`read` 为 `sentence-listening`。`composite` 在 `tasks` 为空时为 `sentence-listening`，否则为 `quiz`。`choice` 为 `quiz`。
+
+写入 `explanation`：`read` 取 `data.notes`。`composite` 取 `data.presentation.notes`。缺省为空字符串。
 
 不符合模板时 `code` 为 `INVALID_TEMPLATE_DATA`。`details` 为 `{ "path", "message" }[]`。
 
@@ -264,5 +298,5 @@ upsert_card ── status = published ──► 快照 latest.json
 
 | uri | 正文 |
 | --- | --- |
-| `listenfeed://templates` | `choice@1` 与 `read@1` 的字段和示例 |
+| `listenfeed://templates` | `choice@1`、`read@1` 与 `composite@1` 的字段和示例 |
 | `listenfeed://pools` | 与 `list_pools` 不传 `visibility` 时相同 |

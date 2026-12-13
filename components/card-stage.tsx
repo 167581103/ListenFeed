@@ -5,14 +5,17 @@ import { loadCardTemplate, type CardTemplate } from "@/lib/card-template";
 import type { CardInstance } from "@/lib/card-instance";
 import { useI18n } from "./i18n-provider";
 import { ChoiceTemplate } from "./templates/choice-template";
+import { CompositeTemplate } from "./templates/composite/composite-template";
 import { ReadTemplate } from "./templates/read-template";
 
 export function CardStage({
   card,
   progress,
+  onJumpToSentence,
 }: {
   card: CardInstance;
   progress: number;
+  onJumpToSentence?: (sentenceIndex: number) => void;
 }) {
   const { t, formatError } = useI18n();
   const requestKey = `${card.templateId}@${card.templateVersion}`;
@@ -49,6 +52,16 @@ export function CardStage({
   }
   if (template.renderer === "read") {
     return <ReadTemplate template={template} data={card.data} />;
+  }
+  if (template.renderer === "composite") {
+    return (
+      <CompositeTemplate
+        template={template}
+        data={card.data}
+        progress={progress}
+        onJumpToSentence={onJumpToSentence}
+      />
+    );
   }
   return <p className="stage-status">{t("card.unknownTemplate", { renderer: String(template.renderer) })}</p>;
 }

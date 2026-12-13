@@ -1,0 +1,75 @@
+import type { ReactNode } from "react";
+import type { PresentationKind, RevealMode, TaskKind } from "@/lib/template-schemas";
+
+export type { PresentationKind, RevealMode, TaskKind };
+
+export type PresentationBlock = {
+  speaker?: string;
+  text: string;
+  translation?: string;
+  terms?: string[];
+};
+
+export type CompositePresentation = {
+  kind: PresentationKind;
+  summary?: string;
+  blocks?: PresentationBlock[];
+  hideTranslationBeforeDone?: boolean;
+  notes?: string;
+};
+
+export type ChoiceOption = {
+  id: string;
+  label: string;
+};
+
+export type ClozeTextSegment = {
+  type: "text";
+  value: string;
+};
+
+export type ClozeBlankSegment = {
+  type: "blank";
+  id: string;
+  answer: string;
+  choices: string[];
+};
+
+export type ClozeSegment = ClozeTextSegment | ClozeBlankSegment;
+
+type TaskBase = {
+  id: string;
+  prompt: string;
+  revealMode?: RevealMode;
+  revealRatio?: number;
+  evidenceSentenceIndex?: number;
+};
+
+export type SingleChoiceTask = TaskBase & {
+  kind: "single_choice";
+  options: ChoiceOption[];
+  answerId: string;
+};
+
+export type ClozeTask = TaskBase & {
+  kind: "cloze";
+  segments: ClozeSegment[];
+};
+
+export type CompositeTask = SingleChoiceTask | ClozeTask;
+
+export type CompositeData = {
+  title: string;
+  presentation: CompositePresentation;
+  tasks?: CompositeTask[];
+};
+
+export type PresentationRenderer = (props: {
+  presentation: CompositePresentation;
+  hideTranslation: boolean;
+}) => ReactNode;
+
+export type TaskRenderer = (props: {
+  task: CompositeTask;
+  onGraded: (correct: boolean) => void;
+}) => ReactNode;
