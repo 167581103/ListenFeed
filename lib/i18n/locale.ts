@@ -13,7 +13,10 @@ export const LOCALE_LABELS: Record<Locale, string> = {
 export type LocaleResolutionSource = "ip" | "accept-language" | "default";
 
 export type RequestLocaleResult = {
+  /** Language the interface provides before a saved choice. */
   locale: Locale;
+  /** Language mapped from the entry IP, or from Accept-Language when the country is missing. */
+  detectedLocale: Locale | null;
   country: string | null;
   source: LocaleResolutionSource;
 };
@@ -100,11 +103,13 @@ export function resolveRequestLocale(request: Request): RequestLocaleResult {
   const country = extractRequestCountry(request);
   if (country) {
     const byIp = localeFromCountry(country);
-    if (byIp) return { locale: byIp, country, source: "ip" };
+    if (byIp) {
+      return { locale: DEFAULT_LOCALE, detectedLocale: byIp, country, source: "ip" };
+    }
   }
   const byHeader = localeFromAcceptLanguage(request.headers.get("accept-language"));
   if (byHeader) {
-    return { locale: byHeader, country: null, source: "accept-language" };
+    return { locale: DEFAULT_LOCALE, detectedLocale: byHeader, country: null, source: "accept-language" };
   }
-  return { locale: DEFAULT_LOCALE, country: null, source: "default" };
+  return { locale: DEFAULT_LOCALE, detectedLocale: null, country: null, source: "default" };
 }

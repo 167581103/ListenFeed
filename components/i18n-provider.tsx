@@ -31,6 +31,7 @@ type I18nContextValue = {
   locale: Locale;
   persistedLocale: Locale;
   localeSource: ActiveLocaleSource;
+  entryLocale: Locale | null;
   t: (key: MessageKey, params?: TranslationParams) => string;
   formatError: (error: unknown, fallbackKey: MessageKey) => string;
   previewLocale: (next: Locale) => void;
@@ -45,6 +46,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
   const [persistedLocale, setPersistedLocale] = useState<Locale>(DEFAULT_LOCALE);
   const [localeSource, setLocaleSource] = useState<ActiveLocaleSource>("default");
+  const [entryLocale, setEntryLocale] = useState<Locale | null>(null);
   const userInteractedRef = useRef(false);
 
   const commitLocale = useCallback((next: Locale, source: ActiveLocaleSource) => {
@@ -56,6 +58,24 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${apiBase()}/locale`, { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const body = (await res.json()) as { detectedLocale?: unknown };
+        const detected = normalizeLocale(body.detectedLocale);
+        if (!cancelled) setEntryLocale(detected);
+      } catch {
+        // The probe is optional. The interface stays on English or a saved choice.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -182,6 +202,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       locale,
       persistedLocale,
       localeSource,
+      entryLocale,
       t,
       formatError,
       previewLocale,
@@ -193,6 +214,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       locale,
       persistedLocale,
       localeSource,
+      entryLocale,
       t,
       formatError,
       previewLocale,

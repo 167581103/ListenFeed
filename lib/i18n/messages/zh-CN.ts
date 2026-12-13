@@ -53,6 +53,7 @@ export const zhCN = {
   "account.language.title": "语言",
   "account.language.groupLabel": "界面语言",
   "account.language.hintDefault": "默认语言是英语。简体中文和日本語是可选项。",
+  "account.language.hintEntry": "默认语言是英语。入口地区对应{language}，可以在下面选择。",
   "account.language.hintSaved": "默认语言是英语。简体中文和日本語是可选项。当前选择记在这台浏览器上。",
   "account.language.hintAccount": "默认语言是英语。简体中文和日本語是可选项。当前选择记在这个账号上。",
   "account.language.save": "保存语言",

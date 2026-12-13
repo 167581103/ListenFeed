@@ -55,6 +55,7 @@ export const ja: MessageCatalog = {
   "account.language.title": "言語",
   "account.language.groupLabel": "表示言語",
   "account.language.hintDefault": "既定の言語は英語です。简体中文と日本語は選択肢です。",
+  "account.language.hintEntry": "既定の言語は英語です。入口の地域は{language}に対応します。下から選べます。",
   "account.language.hintSaved": "既定の言語は英語です。简体中文と日本語は選択肢です。現在の選択はこのブラウザに保存されています。",
   "account.language.hintAccount": "既定の言語は英語です。简体中文と日本語は選択肢です。現在の選択はこのアカウントに保存されています。",
   "account.language.save": "言語を保存",

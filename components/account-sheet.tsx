@@ -35,6 +35,7 @@ export function AccountSheet({
     locale,
     persistedLocale,
     localeSource,
+    entryLocale,
     t,
     formatError,
     previewLocale,
@@ -195,7 +196,9 @@ export function AccountSheet({
     ? t("account.language.hintAccount")
     : localeSource === "manual"
       ? t("account.language.hintSaved")
-      : t("account.language.hintDefault");
+      : entryLocale && entryLocale !== "en"
+        ? t("account.language.hintEntry", { language: LOCALE_LABELS[entryLocale] })
+        : t("account.language.hintDefault");
 
   const localeDirty = draftLocale !== persistedLocale;
 

@@ -55,6 +55,7 @@ export const en: MessageCatalog = {
   "account.language.title": "Language",
   "account.language.groupLabel": "Interface language",
   "account.language.hintDefault": "English is the default language. 简体中文 and 日本語 are optional.",
+  "account.language.hintEntry": "English is the default language. The entry region maps to {language}. It can be selected below.",
   "account.language.hintSaved": "English is the default language. 简体中文 and 日本語 are optional. The current choice is stored in this browser.",
   "account.language.hintAccount": "English is the default language. 简体中文 and 日本語 are optional. The current choice is stored on this account.",
   "account.language.save": "Save language",

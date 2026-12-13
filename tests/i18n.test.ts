@@ -94,7 +94,8 @@ describe("entry IP guest locale resolution", () => {
       },
     });
     assert.deepEqual(resolveRequestLocale(req), {
-      locale: "zh-CN",
+      locale: "en",
+      detectedLocale: "zh-CN",
       country: "CN",
       source: "ip",
     });
@@ -105,7 +106,8 @@ describe("entry IP guest locale resolution", () => {
       headers: { "cf-ipcountry": "JP" },
     });
     assert.deepEqual(resolveRequestLocale(byHeader), {
-      locale: "ja",
+      locale: "en",
+      detectedLocale: "ja",
       country: "JP",
       source: "ip",
     });
@@ -114,6 +116,7 @@ describe("entry IP guest locale resolution", () => {
     Object.defineProperty(byCf, "cf", { value: { country: "US" } });
     assert.deepEqual(resolveRequestLocale(byCf), {
       locale: "en",
+      detectedLocale: "en",
       country: "US",
       source: "ip",
     });
@@ -127,7 +130,8 @@ describe("entry IP guest locale resolution", () => {
       },
     });
     assert.deepEqual(resolveRequestLocale(reqWithHeader), {
-      locale: "zh-CN",
+      locale: "en",
+      detectedLocale: "zh-CN",
       country: null,
       source: "accept-language",
     });
@@ -135,6 +139,7 @@ describe("entry IP guest locale resolution", () => {
     const reqDefault = new Request("https://api.listenfeed.online/locale");
     assert.deepEqual(resolveRequestLocale(reqDefault), {
       locale: DEFAULT_LOCALE,
+      detectedLocale: null,
       country: null,
       source: "default",
     });
@@ -156,7 +161,8 @@ describe("worker /locale endpoint and CORS", () => {
     assert.match(res.headers.get("Vary") ?? "", /X-Vercel-IP-Country/);
     assert.match(res.headers.get("Vary") ?? "", /Origin/);
     assert.deepEqual(await res.json(), {
-      locale: "ja",
+      locale: "en",
+      detectedLocale: "ja",
       country: "JP",
       source: "ip",
     });
