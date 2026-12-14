@@ -529,7 +529,6 @@ function cardNotes(data: Record<string, unknown>): string {
 }
 
 function cardLearningMode(tool: UpsertTool): "quiz" | "sentence-listening" {
-  if (tool.templateId === "read") return "sentence-listening";
   if (tool.templateId !== "composite") return "quiz";
   const tasks = tool.data.tasks;
   return Array.isArray(tasks) && tasks.length > 0 ? "quiz" : "sentence-listening";

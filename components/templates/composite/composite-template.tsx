@@ -68,7 +68,7 @@ export function CompositeTemplate({
   const hasTranscript = lines.length > 0 || Boolean(presentation.notes);
 
   const [initial] = useState(() => sanitizeSavedState(loadPracticeState(feedId), tasks));
-  const [localView, setLocalView] = useState<StageView>(() => (hasTasks ? "task" : "transcript"));
+  const [localView, setLocalView] = useState<StageView>("task");
   const [unlockedEarly, setUnlockedEarly] = useState(() => initial.unlockedEarly);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [step, setStep] = useState(() => initial.step);
@@ -87,7 +87,6 @@ export function CompositeTemplate({
   const effectiveUnlockedEarly = unlockedEarly || Boolean(externalUnlocked);
 
   useEffect(() => {
-    if (!hasTasks) return;
     const hasProgress =
       stepIndex > 0 ||
       effectiveUnlockedEarly ||
@@ -102,12 +101,12 @@ export function CompositeTemplate({
       locks,
       unlockedEarly: effectiveUnlockedEarly,
     });
-  }, [answers, effectiveUnlockedEarly, feedId, grades, hasTasks, locks, stepIndex]);
+  }, [answers, effectiveUnlockedEarly, feedId, grades, locks, stepIndex]);
 
   const revealed = !task || open || locks[task.id] === true || grades[task.id] !== undefined;
-  const allDone = !hasTasks || tasks.every((item) => grades[item.id] !== undefined);
+  const allDone = hasTasks && tasks.every((item) => grades[item.id] !== undefined);
   const hasAnyGraded = Object.keys(grades).length > 0;
-  const unlocked = !hasTasks || allDone || effectiveUnlockedEarly;
+  const unlocked = allDone || effectiveUnlockedEarly;
   const transcriptLocked = !unlocked;
   const grade = task ? grades[task.id] : undefined;
   const graded = grade !== undefined;
@@ -116,8 +115,8 @@ export function CompositeTemplate({
   const showFocus = graded && grade === false && typeof focusIndex === "number" && focusIndex >= 0;
 
   const isControlled = transcriptViewOpen !== undefined;
-  const activeView: StageView = !hasTasks
-    ? "transcript"
+  const activeView: StageView = !hasTranscript
+    ? "task"
     : isControlled
       ? transcriptViewOpen
         ? "transcript"
@@ -135,11 +134,11 @@ export function CompositeTemplate({
 
   useEffect(() => {
     onTranscriptStateChange?.({
-      canToggleView: hasTasks && hasTranscript,
+      canToggleView: hasTranscript,
       transcriptViewOpen: activeView === "transcript",
       unlocked,
     });
-  }, [activeView, hasTasks, hasTranscript, onTranscriptStateChange, unlocked]);
+  }, [activeView, hasTranscript, onTranscriptStateChange, unlocked]);
 
   const handleReplayAndPractice = () => {
     clearPracticeState(feedId);

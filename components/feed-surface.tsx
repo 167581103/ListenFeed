@@ -43,11 +43,12 @@ export function FeedSurface({
   const [listeningCompleted, setListeningCompleted] = useState(false);
   const [revealedTranslations, setRevealedTranslations] = useState<number[]>([]);
   const [transcriptViewOpen, setTranscriptViewOpen] = useState(false);
-  const [stageState, setStageState] = useState<TranscriptStageState>({
-    canToggleView: false,
+  const hasInitialTranscript = segments.length > 0 || Boolean(item.notes);
+  const [stageState, setStageState] = useState<TranscriptStageState>(() => ({
+    canToggleView: hasInitialTranscript,
     transcriptViewOpen: false,
     unlocked: false,
-  });
+  }));
 
   const handleStageStateChange = useCallback((next: TranscriptStageState) => {
     setStageState((prev) =>
@@ -234,7 +235,7 @@ export function FeedSurface({
             segments={segments}
             fallbackDurationMs={item.durationMs}
             isActive={isActive}
-            transcriptViewOpen={stageState.transcriptViewOpen}
+            transcriptViewOpen={stageState.canToggleView && transcriptViewOpen}
             canToggleTranscript={stageState.canToggleView}
             transcriptUnlocked={transcriptUnlocked}
             audio={audio}

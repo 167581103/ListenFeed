@@ -412,11 +412,6 @@ export function AudioPlayer({
           active={isActive}
           readSamples={audio.readSpectrumSamples}
         />
-        <span
-          className={`waveform-thumb${isScrubbingActive ? " visible" : ""}`}
-          style={{ left: `${displayRatio * 100}%` }}
-          aria-hidden="true"
-        />
       </div>
 
       <div className="player-times" aria-hidden="true">

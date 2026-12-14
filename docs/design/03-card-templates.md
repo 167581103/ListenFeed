@@ -32,8 +32,7 @@ CDN 模板  choice/1.json  ──┐
 | 模板 | 渲染器 | 卡片数据 |
 | --- | --- | --- |
 | `choice@1` | `choice` | `title`、`options[]`、`answerId`、`revealRatio` |
-| `read@1` | `read` | `title`、`blocks[]`（speaker / text / translation / terms）、可选 `notes` |
-| `composite@1` | `composite` | `title`、`presentation`、`tasks[]`（最多 3 项） |
+| `composite@1` | `composite` | `title`、`presentation`、`tasks[]`（0 到 3 项，覆盖纯听阅读与听力练习） |
 
 `composite@1` 的模板文件：
 
@@ -52,7 +51,7 @@ CDN 模板  choice/1.json  ──┐
 
 ### composite@1
 
-有任务时，主卡默认显示交互视图（标题、可选导语与当前一道任务）。多于一步时，任务区顶部提供可点击的步骤切换条（显示题号与判分状态），可随时在各题之间切换。标题右侧提供「原译文 / 交互」切换按钮，一键切到原译文视图。无任务时，直接显示展开的原译文视图。
+主卡默认展示标题、可选导语以及顺序任务（无任务时仅展示标题与导语）。多于一步时，任务区顶部提供可点击的步骤切换条（显示题号与判分状态），可随时在各题之间切换。底部右下角阅读按钮可在主卡与原译文视图之间切换。
 
 `presentation`：
 
@@ -88,7 +87,7 @@ CDN 模板  choice/1.json  ──┐
 
 当前步出现之后保持出现。播放进度回落时，这一步仍保持出现。未出现时，任务区显示「先听音频」。
 
-原译文视图：有任务且尚未全部答完时，保留对话/文章结构，原文和译文用矩形遮蔽。点击任意矩形后提示是否提前查看，确认后展开。全部做完后自动展开，完成区也提供直接切入原译文的入口。
+原译文视图：未解锁时保留对话/文章结构，原文和译文用矩形遮蔽。点击任意矩形后提示是否提前查看，确认后解锁展示；精听完所有句子或答完所有练习任务后也会自动解锁。完成区也提供直接切入原译文的入口。
 
 当前步判分之后：答错且该题有 `evidenceSentenceIndex` 时，显示「精听第 N 句」，N 为下标加 1。点击后打开精听，并从该句播放。还有下一步时，主按钮是「下一步」。
 
@@ -100,4 +99,4 @@ CDN 模板  choice/1.json  ──┐
 
 写入后的条目：`question` 使用 `title`。`notes` 使用 `presentation.notes`。`data` 是整份卡片数据。`tasks` 为空时 `learningMode` 为 `sentence-listening`，否则为 `quiz`。
 
-现有已发布快照还是旧的题目结构。前端在进壳子之前把它投影成上面的卡片数据：有选项的用 `choice`，逐句文稿、没有选项的用 `read`。快照里已经带有 `templateId` 和 `data` 时，`choice@1`、`read@1`、`composite@1` 直接使用这份数据。
+快照里带有 `templateId` 和 `data` 时，`choice@1`、`composite@1` 直接使用这份数据；无 `templateId` 的快照在进入壳子前由前端投影：有选项的用 `choice@1`，无选项且有逐句文稿的用无任务的 `composite@1`。

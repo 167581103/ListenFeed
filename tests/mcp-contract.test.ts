@@ -17,23 +17,8 @@ test("audio upload rejects a body over 25 MB", () => {
   if (!parsed.ok) assert.equal(parsed.error.code, "PAYLOAD_TOO_LARGE");
 });
 
-test("upsert rejects unknown tags' missing template fields", () => {
-  const parsed = parseToolCall("upsert_card", {
-    externalId: "news-1",
-    visibility: "private",
-    tags: ["daily-jp-news"],
-    templateId: "read",
-    templateVersion: 1,
-    audioAssetId: "11111111-1111-1111-1111-111111111111",
-    data: { title: "新闻" },
-    autoPublish: true,
-  });
-  assert.equal(parsed.ok, false);
-  if (!parsed.ok) assert.equal(parsed.error.code, "INVALID_TEMPLATE_DATA");
-});
-
-test("a valid read card keeps autoPublish on by default", () => {
-  const parsed = parseToolCall("upsert_card", {
+test("upsert rejects removed read template and missing composite fields", () => {
+  const removed = parseToolCall("upsert_card", {
     externalId: "news-1",
     visibility: "private",
     tags: ["daily-jp-news"],
@@ -41,6 +26,37 @@ test("a valid read card keeps autoPublish on by default", () => {
     templateVersion: 1,
     audioAssetId: "11111111-1111-1111-1111-111111111111",
     data: { title: "新闻", blocks: [{ text: "今日のニュースです。" }] },
+    autoPublish: true,
+  });
+  assert.equal(removed.ok, false);
+  if (!removed.ok) assert.equal(removed.error.code, "INVALID_TEMPLATE_DATA");
+
+  const missing = parseToolCall("upsert_card", {
+    externalId: "news-1",
+    visibility: "private",
+    tags: ["daily-jp-news"],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId: "11111111-1111-1111-1111-111111111111",
+    data: { title: "新闻" },
+    autoPublish: true,
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.error.code, "INVALID_TEMPLATE_DATA");
+});
+
+test("a valid task-free composite card keeps autoPublish on by default", () => {
+  const parsed = parseToolCall("upsert_card", {
+    externalId: "news-1",
+    visibility: "private",
+    tags: ["daily-jp-news"],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId: "11111111-1111-1111-1111-111111111111",
+    data: {
+      title: "新闻",
+      presentation: { kind: "article", blocks: [{ text: "今日のニュースです。" }] },
+    },
   });
   assert.equal(parsed.ok, true);
   if (parsed.ok && parsed.tool.name === "upsert_card") assert.equal(parsed.tool.autoPublish, true);

@@ -6,7 +6,6 @@ import type { CardInstance } from "@/lib/card-instance";
 import { useI18n } from "./i18n-provider";
 import { ChoiceTemplate } from "./templates/choice-template";
 import { CompositeTemplate, type TranscriptStageState } from "./templates/composite/composite-template";
-import { ReadTemplate } from "./templates/read-template";
 
 export function CardStage({
   card,
@@ -58,16 +57,6 @@ export function CardStage({
   const template = loaded?.key === requestKey ? loaded.template : null;
   const error = failed?.key === requestKey ? failed.error : null;
 
-  useEffect(() => {
-    if (template?.renderer === "read") {
-      onTranscriptStateChange?.({
-        canToggleView: false,
-        transcriptViewOpen: true,
-        unlocked: true,
-      });
-    }
-  }, [onTranscriptStateChange, template?.renderer]);
-
   if (error) return <p className="stage-status">{formatError(error, "card.templateLoadFailed")}</p>;
   if (!template) return <p className="stage-status">{t("card.templateLoading")}</p>;
 
@@ -83,9 +72,6 @@ export function CardStage({
         onTranscriptStateChange={onTranscriptStateChange}
       />
     );
-  }
-  if (template.renderer === "read") {
-    return <ReadTemplate template={template} data={card.data} />;
   }
   if (template.renderer === "composite") {
     return (
