@@ -18,6 +18,16 @@ export {
   type LocaleResolutionSource,
   type RequestLocaleResult,
 } from "./locale";
+export {
+  isLocalizedMap,
+  normalizeLocalizedTerms,
+  normalizeLocalizedText,
+  resolveLocalizedTerms,
+  resolveLocalizedText,
+  type LocalizedIssue,
+  type LocalizedTerms,
+  type LocalizedText,
+} from "./localized";
 export type { MessageCatalog, MessageKey } from "./messages/zh-CN";
 
 export type TranslationParams = Record<string, string | number>;

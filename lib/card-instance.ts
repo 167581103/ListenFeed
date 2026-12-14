@@ -1,4 +1,5 @@
 import type { PublishedItem, TranscriptLine } from "./feed-types";
+import { DEFAULT_LOCALE, resolveLocalizedTerms, resolveLocalizedText } from "./i18n";
 import { isTemplateId } from "./template-schemas";
 
 /**
@@ -47,10 +48,10 @@ export function toCardInstance(item: PublishedItem): CardInstance {
 
   if (reading) {
     const blocks: ReadBlock[] = item.transcript.map((line) => ({
-      speaker: line.speaker,
+      speaker: resolveLocalizedText(line.speaker, DEFAULT_LOCALE),
       text: line.line,
-      translation: line.translation,
-      terms: line.terms ?? [],
+      translation: line.translation == null ? undefined : resolveLocalizedText(line.translation, DEFAULT_LOCALE),
+      terms: resolveLocalizedTerms(line.terms, DEFAULT_LOCALE),
     }));
     return {
       ...base,
@@ -59,7 +60,7 @@ export function toCardInstance(item: PublishedItem): CardInstance {
       data: {
         title: item.question,
         blocks,
-        notes: item.notes,
+        notes: item.notes == null ? undefined : resolveLocalizedText(item.notes, DEFAULT_LOCALE),
       },
     };
   }

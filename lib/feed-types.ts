@@ -1,3 +1,5 @@
+import type { LocalizedTerms, LocalizedText } from "./i18n/localized";
+
 /**
  * The published-feed contract shared by the publish job (writer) and the client
  * (reader). This is the ONLY coupling point between the content pipeline (Neon +
@@ -14,12 +16,12 @@ export type ListeningOption = {
 export type LearningMode = "quiz" | "sentence-listening";
 
 export type TranscriptLine = {
-  speaker: string;
+  speaker: LocalizedText;
   line: string;
   /** Learner's-language meaning of this sentence. */
-  translation?: string;
+  translation?: LocalizedText;
   /** Proper nouns or expressions to notice in this sentence. */
-  terms?: string[];
+  terms?: LocalizedTerms;
   /** Sentence start in the source audio. Required for precise listening mode. */
   startMs?: number;
   /** Sentence end in the source audio. Required for precise listening mode. */
@@ -69,7 +71,7 @@ export type PublishedItem = {
   learningMode?: LearningMode;
   question: string;
   /** Study notes for sentence listening. Quiz explanations stay off the snapshot. */
-  notes?: string;
+  notes?: LocalizedText;
   options: ListeningOption[];
   answerId: string;
   transcript: TranscriptLine[];

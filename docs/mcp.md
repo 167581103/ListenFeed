@@ -158,6 +158,20 @@ upsert_card ── status = published ──► 快照 latest.json
 { "audioAssetId": "uuid", "alreadyExists": true, "storageKey": "/users/{用户}/audio/{前16位}/speech.mp3" }
 ```
 
+## 多语字段
+
+站点界面语言为 `en`、`zh-CN`、`ja`，默认回退语言为 `en`。
+
+`LocalizedText` 是字符串，或键属于 `en`、`zh-CN`、`ja` 的非空对象（例如 `{ "en": "Where are they?", "zh-CN": "他们在哪里？", "ja": "二人はどこにいますか？" }`）。
+
+`LocalizedTerms` 是非空字符串数组，或键属于 `en`、`zh-CN`、`ja`、值为非空字符串数组的对象。
+
+前端按「当前界面语言 → `en` → 首个可用值」解析多语字段。
+
+音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的 `segments[].value`、`blank.answer`、`blank.choices`）保持纯字符串。面向学习者的文案（`composite@1` 的 `title`、`summary`、`notes`、`prompt`、`options[].label`、`blocks[].speaker/translation/terms`，以及 `transcript` 的 `speaker`、`translation`、`terms`）支持 `LocalizedText` / `LocalizedTerms`。
+
+写入 `composite@1` 时，多语字段提供 `en`、`zh-CN`、`ja` 对象（至少包含 `en`）。传入列表之外的语言键时，`code` 为 `INVALID_TEMPLATE_DATA` 或 `INVALID_INPUT`。
+
 ## 卡片
 
 ### upsert_card
@@ -193,8 +207,8 @@ upsert_card ── status = published ──► 快照 latest.json
 
 | 字段 | 约束 |
 | --- | --- |
-| `title` | 非空字符串 |
-| `presentation` | 对象。`kind` 为 `brief`、`article`、`dialogue`。`summary` 可选。`blocks` 可选，缺省 `[]`（省略时原译文视图直接复用 `transcript`）。每项 `text` 为非空字符串，`speaker`、`translation` 可选，`terms` 缺省 `[]`，有值时每项为非空字符串。`notes` 可选 |
+| `title` | 非空 `LocalizedText` |
+| `presentation` | 对象。`kind` 为 `brief`、`article`、`dialogue`。`summary` 可选 `LocalizedText`。`blocks` 可选，缺省 `[]`（省略时原译文视图直接复用 `transcript`）。每项 `text` 为非空字符串，`speaker`、`translation` 为可选 `LocalizedText`，`terms` 缺省 `[]`，有值时为 `LocalizedTerms`。`notes` 为可选 `LocalizedText` |
 | `tasks` | 缺省 `[]`，最多 3 项 |
 
 `tasks` 的每一项：
@@ -203,7 +217,7 @@ upsert_card ── status = published ──► 快照 latest.json
 | --- | --- |
 | `id` | 非空字符串。同一张卡内不重复 |
 | `kind` | `single_choice` 或 `cloze` |
-| `prompt` | 非空字符串 |
+| `prompt` | 非空 `LocalizedText` |
 | `revealMode` | `before`、`at_ratio`、`after`。缺省：`single_choice` 为 `at_ratio`，`cloze` 为 `before` |
 | `revealRatio` | 缺省 `0.68`。有值时为 0 到 1 的数 |
 | `evidenceSentenceIndex` | 可选。有值时为非负整数，且小于 `transcript` 的长度 |
@@ -212,7 +226,7 @@ upsert_card ── status = published ──► 快照 latest.json
 
 | 字段 | 约束 |
 | --- | --- |
-| `options` | 2 到 6 项。每项有非空 `id`、`label`。`id` 不重复 |
+| `options` | 2 到 6 项。每项有非空 `id`、`label`（`LocalizedText`）。`id` 不重复 |
 | `answerId` | 等于某个 `options[].id` |
 
 `kind` 为 `cloze` 时，`segments` 为非空数组。每项是 `{ "type": "text", "value": string }`，或 `{ "type": "blank", "id", "answer", "choices" }`。`blank` 为 1 到 5 个。`id` 非空，且在该题内不重复。`answer` 非空。`choices` 为 2 到 6 个非空字符串，不重复，且包含 `answer`。
@@ -221,7 +235,7 @@ upsert_card ── status = published ──► 快照 latest.json
 
 写入 `learning_mode`：`read` 为 `sentence-listening`。`composite` 在 `tasks` 为空时为 `sentence-listening`，否则为 `quiz`。`choice` 为 `quiz`。
 
-写入 `explanation`：`read` 取 `data.notes`。`composite` 取 `data.presentation.notes`。缺省为空字符串。
+写入 `feed_items.title`、`question`、`explanation` 的纯文本兜底值取对应字段的 `en` 回退文本；完整多语对象保留在 `card_data` 与 `transcript_lines.i18n` 中。
 
 不符合模板时 `code` 为 `INVALID_TEMPLATE_DATA`。`details` 为 `{ "path", "message" }[]`。
 
@@ -231,10 +245,10 @@ upsert_card ── status = published ──► 快照 latest.json
 
 | 字段 | 约束 |
 | --- | --- |
-| `speaker` | 字符串 |
+| `speaker` | `LocalizedText` |
 | `line` | 非空字符串 |
-| `translation` | 缺省为空 |
-| `terms` | 缺省为 `[]`。有值时每项为非空字符串 |
+| `translation` | 可选 `LocalizedText` |
+| `terms` | 缺省为 `[]`，有值时为 `LocalizedTerms` |
 | `startMs`、`endMs` | 同时缺省，或同时为整数，且 `0 <= startMs < endMs` |
 
 `features.level` 缺省为空。有值时为 `A1`、`A2`、`B1`、`B2`、`C1`、`C2` 之一。`features.language`、`features.proficiency` 缺省为空字符串。
@@ -298,5 +312,5 @@ upsert_card ── status = published ──► 快照 latest.json
 
 | uri | 正文 |
 | --- | --- |
-| `listenfeed://templates` | `choice@1`、`read@1` 与 `composite@1` 的字段和示例 |
+| `listenfeed://templates` | 多语规范 `i18n`，以及 `choice@1`、`read@1`、`composite@1` 的字段和示例 |
 | `listenfeed://pools` | 与 `list_pools` 不传 `visibility` 时相同 |

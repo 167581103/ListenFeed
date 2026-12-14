@@ -57,3 +57,46 @@ test("read notes still come from the top-level card field", () => {
   assert.equal(item.question, "News");
   assert.equal(item.notes, "from data");
 });
+
+test("composite cards preserve localized notes and transcript i18n while falling back to en for question", () => {
+  const data = {
+    title: { en: "Cafe", "zh-CN": "咖啡馆", ja: "カフェ" },
+    presentation: {
+      kind: "dialogue",
+      notes: { en: "Ordering coffee.", "zh-CN": "点单笔记。", ja: "注文メモ。" },
+    },
+    tasks: [],
+  };
+  const item = toPublishableItem(
+    row({
+      template_id: "composite",
+      learning_mode: "quiz",
+      card_data: data,
+      transcript: [
+        {
+          speaker: "Customer",
+          line: "Coffee, please.",
+          translation: "Coffee, please.",
+          terms: ["please"],
+          i18n: {
+            speaker: { en: "Customer", "zh-CN": "顾客", ja: "客" },
+            translation: { en: "Coffee, please.", "zh-CN": "请给我咖啡。", ja: "コーヒーをお願いします。" },
+            terms: { en: ["please"], "zh-CN": ["please：请"] },
+          },
+          startMs: 0,
+          endMs: 1200,
+        },
+      ],
+    }),
+  );
+  assert.equal(item.question, "Cafe");
+  assert.deepEqual(item.notes, { en: "Ordering coffee.", "zh-CN": "点单笔记。", ja: "注文メモ。" });
+  assert.deepEqual(item.transcript[0].speaker, { en: "Customer", "zh-CN": "顾客", ja: "客" });
+  assert.deepEqual(item.transcript[0].translation, {
+    en: "Coffee, please.",
+    "zh-CN": "请给我咖啡。",
+    ja: "コーヒーをお願いします。",
+  });
+  assert.deepEqual(item.transcript[0].terms, { en: ["please"], "zh-CN": ["please：请"] });
+  assert.equal("i18n" in item.transcript[0], false);
+});

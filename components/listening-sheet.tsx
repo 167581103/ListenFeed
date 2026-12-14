@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveLocalizedTerms, resolveLocalizedText, type LocalizedText } from "@/lib/i18n";
 import type { ListeningSegment } from "@/lib/listening-segments";
 import { useI18n } from "./i18n-provider";
 
@@ -18,13 +19,17 @@ export function ListeningSheet({
   total: number;
   segment: ListeningSegment | null;
   revealed: boolean;
-  notes?: string;
+  notes?: LocalizedText;
   onClose: () => void;
   onPrev: () => void;
   onReplay: () => void;
   onPrimary: () => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const speaker = segment ? resolveLocalizedText(segment.speaker, locale) : "";
+  const translation = segment ? resolveLocalizedText(segment.translation, locale) : "";
+  const terms = segment ? resolveLocalizedTerms(segment.terms, locale) : [];
+  const localizedNotes = resolveLocalizedText(notes, locale);
   const last = total > 0 && index === total - 1;
   const primary = !segment
     ? ""
@@ -48,19 +53,19 @@ export function ListeningSheet({
         {!segment && <p className="stage-status">{t("listening.noTranscript")}</p>}
         {segment && revealed && (
           <div className="answer">
-            {segment.speaker && <p className="speaker">{segment.speaker}</p>}
+            {speaker && <p className="speaker">{speaker}</p>}
             <p className="sentence-line">{segment.line}</p>
-            {segment.translation && <p className="translation">{segment.translation}</p>}
-            {segment.terms && segment.terms.length > 0 && (
+            {translation && <p className="translation">{translation}</p>}
+            {terms.length > 0 && (
               <ul className="terms">
-                {segment.terms.map((term) => (
+                {terms.map((term) => (
                   <li key={term}>{term}</li>
                 ))}
               </ul>
             )}
           </div>
         )}
-        {revealed && last && notes && <p className="read-notes">{notes}</p>}
+        {revealed && last && localizedNotes && <p className="read-notes">{localizedNotes}</p>}
       </div>
       {segment && (
         <div className="listening-actions">

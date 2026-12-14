@@ -1,3 +1,4 @@
+import { normalizeLocalizedTerms, normalizeLocalizedText, type LocalizedIssue } from "./i18n";
 import { validateLevel, validateTemplateData, type FieldError, type TemplateId } from "./template-schemas";
 import type { TranscriptLine } from "./feed-types";
 
@@ -124,7 +125,7 @@ export function toolCatalog(): unknown[] {
     },
     {
       name: "upsert_card",
-      description: "Write one card for an external id, after its audio is in R2.",
+      description: "Write one card for an external id, after its audio is in R2. For composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en).",
       inputSchema: { type: "object" },
     },
     {
@@ -309,14 +310,29 @@ function parseTranscript(
   for (const [index, line] of value.entries()) {
     if (!line || typeof line !== "object") return fail("INVALID_INPUT", `transcript line ${index} must be an object`);
     const row = line as Record<string, unknown>;
-    if (typeof row.speaker !== "string" || typeof row.line !== "string" || row.line === "") {
+    if (typeof row.line !== "string" || row.line === "") {
       return fail("INVALID_INPUT", `transcript line ${index} needs speaker and line`);
     }
-    if (row.translation != null && typeof row.translation !== "string") {
-      return fail("INVALID_INPUT", `transcript line ${index} translation must be a string`);
+    const speakerIssues: LocalizedIssue[] = [];
+    const speaker = normalizeLocalizedText(row.speaker, `transcript.${index}.speaker`, speakerIssues, {
+      required: false,
+      allowEmptyString: true,
+    });
+    if (row.speaker == null || speaker === null || speakerIssues.length > 0) {
+      return fail("INVALID_INPUT", speakerIssues[0]?.message ?? `transcript line ${index} needs speaker and line`, false, speakerIssues.length > 0 ? speakerIssues : undefined);
     }
-    if (row.terms != null && (!Array.isArray(row.terms) || row.terms.some((term) => typeof term !== "string" || term === ""))) {
-      return fail("INVALID_INPUT", `transcript line ${index} terms must be non-empty strings`);
+    const translationIssues: LocalizedIssue[] = [];
+    const translation = normalizeLocalizedText(row.translation, `transcript.${index}.translation`, translationIssues, {
+      required: false,
+      allowEmptyString: true,
+    });
+    if (translation === null || translationIssues.length > 0) {
+      return fail("INVALID_INPUT", translationIssues[0]?.message ?? `transcript line ${index} translation must be a string or locale map`, false, translationIssues);
+    }
+    const termIssues: LocalizedIssue[] = [];
+    const terms = normalizeLocalizedTerms(row.terms, `transcript.${index}.terms`, termIssues);
+    if (!terms || termIssues.length > 0) {
+      return fail("INVALID_INPUT", termIssues[0]?.message ?? `transcript line ${index} terms must be non-empty strings`, false, termIssues);
     }
     const hasStart = row.startMs != null;
     const hasEnd = row.endMs != null;
@@ -328,10 +344,10 @@ function parseTranscript(
       return fail("INVALID_INPUT", `transcript line ${index} has invalid timing`);
     }
     lines.push({
-      speaker: row.speaker,
+      speaker: speaker ?? "",
       line: row.line,
-      translation: typeof row.translation === "string" ? row.translation : undefined,
-      terms: (row.terms as string[] | undefined) ?? [],
+      translation: translation ?? undefined,
+      terms,
       startMs: hasStart ? (row.startMs as number) : undefined,
       endMs: hasEnd ? (row.endMs as number) : undefined,
     });

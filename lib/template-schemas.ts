@@ -1,3 +1,12 @@
+import {
+  DEFAULT_LOCALE,
+  SUPPORTED_LOCALES,
+  normalizeLocalizedTerms,
+  normalizeLocalizedText,
+  type LocalizedTerms,
+  type LocalizedText,
+} from "./i18n";
+
 export const TEMPLATE_IDS = ["choice", "read", "composite"] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
@@ -20,8 +29,8 @@ const PRESENTATION_KIND_SET = new Set<string>(PRESENTATION_KINDS);
 const TASK_KIND_SET = new Set<string>(TASK_KINDS);
 const REVEAL_MODE_SET = new Set<string>(REVEAL_MODES);
 
-type Block = { speaker?: string; text: string; translation?: string; terms: string[] };
-type ChoiceOption = { id: string; label: string };
+type Block = { speaker?: LocalizedText; text: string; translation?: LocalizedText; terms: LocalizedTerms };
+type ChoiceOption = { id: string; label: LocalizedText };
 type ClozeSegment =
   | { type: "text"; value: string }
   | { type: "blank"; id: string; answer: string; choices: string[] };
@@ -44,7 +53,44 @@ export function validateTemplateData(templateId: string, version: number, data: 
 }
 
 export function templateCatalog(): unknown {
+  const localizedTextSchema = {
+    description: `Plain string or locale map keyed by ${SUPPORTED_LOCALES.join(", ")}. Include "${DEFAULT_LOCALE}" as the default fallback for multi-language cards.`,
+    oneOf: [
+      { type: "string" },
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          en: { type: "string" },
+          "zh-CN": { type: "string" },
+          ja: { type: "string" },
+        },
+      },
+    ],
+  };
+  const localizedTermsSchema = {
+    description: `Plain string array or locale map keyed by ${SUPPORTED_LOCALES.join(", ")}.`,
+    oneOf: [
+      { type: "array", items: { type: "string" } },
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          en: { type: "array", items: { type: "string" } },
+          "zh-CN": { type: "array", items: { type: "string" } },
+          ja: { type: "array", items: { type: "string" } },
+        },
+      },
+    ],
+  };
+
   return {
+    i18n: {
+      locales: [...SUPPORTED_LOCALES],
+      defaultLocale: DEFAULT_LOCALE,
+      fallbackOrder: ["activeLocale", DEFAULT_LOCALE, "firstAvailable"],
+      rule: "Keep target-language audio text (transcript[].line, blocks[].text, cloze segments/choices) as plain strings. Provide learner-facing copy (title, summary, notes, prompt, option labels, speaker, translation, terms) as locale maps keyed by en / zh-CN / ja (including en).",
+    },
     templates: [
       {
         templateId: "choice",
@@ -92,32 +138,32 @@ export function templateCatalog(): unknown {
       {
         templateId: "composite",
         version: 1,
-        description: "复合卡片。默认展示顺序任务，顶部可切换到原译文视图（复用 transcript；未答完时以矩形遮蔽，点击后确认展开，答完自动展开）。答错可直跳对应句精听。",
+        description: "复合卡片。默认展示顺序任务，顶部可切换到原译文视图（复用 transcript；未答完时以矩形遮蔽，点击后确认展开，答完自动展开）。面向学习者的文案支持多语对象（en / zh-CN / ja）。",
         data: {
           type: "object",
           required: ["title", "presentation"],
           properties: {
-            title: { type: "string" },
+            title: localizedTextSchema,
             presentation: {
               type: "object",
               required: ["kind"],
               properties: {
                 kind: { type: "string", enum: [...PRESENTATION_KINDS] },
-                summary: { type: "string" },
+                summary: localizedTextSchema,
                 blocks: {
                   type: "array",
                   items: {
                     type: "object",
                     required: ["text"],
                     properties: {
-                      speaker: { type: "string" },
+                      speaker: localizedTextSchema,
                       text: { type: "string" },
-                      translation: { type: "string" },
-                      terms: { type: "array", items: { type: "string" } },
+                      translation: localizedTextSchema,
+                      terms: localizedTermsSchema,
                     },
                   },
                 },
-                notes: { type: "string" },
+                notes: localizedTextSchema,
               },
             },
             tasks: {
@@ -129,11 +175,20 @@ export function templateCatalog(): unknown {
                 properties: {
                   id: { type: "string" },
                   kind: { type: "string", enum: [...TASK_KINDS] },
-                  prompt: { type: "string" },
+                  prompt: localizedTextSchema,
                   revealMode: { type: "string", enum: [...REVEAL_MODES] },
                   revealRatio: { type: "number" },
                   evidenceSentenceIndex: { type: "integer", minimum: 0 },
-                  options: { type: "array", minItems: 2, maxItems: 6 },
+                  options: {
+                    type: "array",
+                    minItems: 2,
+                    maxItems: 6,
+                    items: {
+                      type: "object",
+                      required: ["id", "label"],
+                      properties: { id: { type: "string" }, label: localizedTextSchema },
+                    },
+                  },
                   answerId: { type: "string" },
                   segments: { type: "array" },
                 },
@@ -142,30 +197,38 @@ export function templateCatalog(): unknown {
           },
         },
         example: {
-          title: "Ordering coffee",
+          title: { en: "Ordering coffee", "zh-CN": "点咖啡", ja: "コーヒーを注文する" },
           presentation: {
             kind: "dialogue",
-            summary: "Two people at a cafe.",
-            notes: "点单时用 please。",
+            summary: {
+              en: "Two people at a cafe.",
+              "zh-CN": "两人在咖啡馆点单。",
+              ja: "カフェでの短い会話。",
+            },
+            notes: {
+              en: "Use please when ordering.",
+              "zh-CN": "点单时用 please。",
+              ja: "注文のときは please を添えます。",
+            },
           },
           tasks: [
             {
               id: "where",
               kind: "single_choice",
-              prompt: "Where are they?",
+              prompt: { en: "Where are they?", "zh-CN": "他们在哪里？", ja: "二人はどこにいますか？" },
               revealMode: "at_ratio",
               revealRatio: 0.68,
               evidenceSentenceIndex: 0,
               options: [
-                { id: "cafe", label: "At a cafe" },
-                { id: "station", label: "At a station" },
+                { id: "cafe", label: { en: "At a cafe", "zh-CN": "在咖啡馆", ja: "カフェ" } },
+                { id: "station", label: { en: "At a station", "zh-CN": "在车站", ja: "駅" } },
               ],
               answerId: "cafe",
             },
             {
               id: "order",
               kind: "cloze",
-              prompt: "Fill in the order.",
+              prompt: { en: "Fill in the order.", "zh-CN": "听音补全点单表达。", ja: "注文の表現を補いましょう。" },
               segments: [
                 { type: "text", value: "Coffee, " },
                 { type: "blank", id: "please", answer: "please", choices: ["please", "station"] },
@@ -259,7 +322,7 @@ function validateRead(data: Record<string, unknown>): SchemaResult {
 
 function validateComposite(data: Record<string, unknown>): SchemaResult {
   const errors: FieldError[] = [];
-  const title = requiredString(data.title, "data.title", errors);
+  const title = normalizeLocalizedText(data.title, "data.title", errors, { required: true });
   const presentation = normalizePresentation(data.presentation, errors);
   const tasks = normalizeTasks(data.tasks, errors);
   if (errors.length > 0 || title == null || presentation == null || tasks == null) return { ok: false, errors };
@@ -277,28 +340,24 @@ function normalizePresentation(value: unknown, errors: FieldError[]): Record<str
     errors.push({ path: "data.presentation.kind", message: "kind must be brief, article, or dialogue" });
     failed = true;
   }
-  let summary: string | undefined;
-  if (row.summary != null) {
-    if (typeof row.summary !== "string") {
-      errors.push({ path: "data.presentation.summary", message: "summary must be a string" });
-      failed = true;
-    } else summary = row.summary;
-  }
+  const summary = normalizeLocalizedText(row.summary, "data.presentation.summary", errors, {
+    required: false,
+    allowEmptyString: true,
+  });
+  if (summary === null) failed = true;
   const blocks = normalizeBlocks(row.blocks, "data.presentation.blocks", errors, false);
   if (blocks == null) failed = true;
-  let notes: string | undefined;
-  if (row.notes != null) {
-    if (typeof row.notes !== "string") {
-      errors.push({ path: "data.presentation.notes", message: "notes must be a string" });
-      failed = true;
-    } else notes = row.notes;
-  }
+  const notes = normalizeLocalizedText(row.notes, "data.presentation.notes", errors, {
+    required: false,
+    allowEmptyString: true,
+  });
+  if (notes === null) failed = true;
   if (failed || !isPresentationKind(row.kind) || blocks == null) return null;
   return {
     kind: row.kind,
-    ...(summary !== undefined ? { summary } : {}),
+    ...(summary !== undefined && summary !== null ? { summary } : {}),
     blocks,
-    ...(notes !== undefined ? { notes } : {}),
+    ...(notes !== undefined && notes !== null ? { notes } : {}),
   };
 }
 
@@ -337,27 +396,23 @@ function normalizeBlock(value: unknown, path: string, errors: FieldError[]): Blo
     errors.push({ path: `${path}.text`, message: "text must be a non-empty string" });
     failed = true;
   }
-  let speaker: string | undefined;
-  if (row.speaker != null) {
-    if (typeof row.speaker !== "string") {
-      errors.push({ path: `${path}.speaker`, message: "speaker must be a string" });
-      failed = true;
-    } else speaker = row.speaker;
-  }
-  let translation: string | undefined;
-  if (row.translation != null) {
-    if (typeof row.translation !== "string") {
-      errors.push({ path: `${path}.translation`, message: "translation must be a string" });
-      failed = true;
-    } else translation = row.translation;
-  }
-  const terms = normalizeTerms(row.terms, `${path}.terms`, errors);
+  const speaker = normalizeLocalizedText(row.speaker, `${path}.speaker`, errors, {
+    required: false,
+    allowEmptyString: true,
+  });
+  if (speaker === null) failed = true;
+  const translation = normalizeLocalizedText(row.translation, `${path}.translation`, errors, {
+    required: false,
+    allowEmptyString: true,
+  });
+  if (translation === null) failed = true;
+  const terms = normalizeLocalizedTerms(row.terms, `${path}.terms`, errors);
   if (!terms) failed = true;
   if (failed || typeof row.text !== "string" || row.text === "" || !terms) return null;
   return {
-    ...(speaker !== undefined ? { speaker } : {}),
+    ...(speaker !== undefined && speaker !== null ? { speaker } : {}),
     text: row.text,
-    ...(translation !== undefined ? { translation } : {}),
+    ...(translation !== undefined && translation !== null ? { translation } : {}),
     terms,
   };
 }
@@ -408,7 +463,7 @@ function normalizeTask(
     errors.push({ path: `${path}.kind`, message: "kind must be single_choice or cloze" });
     failed = true;
   }
-  const prompt = requiredString(row.prompt, `${path}.prompt`, errors);
+  const prompt = normalizeLocalizedText(row.prompt, `${path}.prompt`, errors, { required: true });
   if (prompt == null) failed = true;
 
   let revealMode: RevealMode | null = null;
@@ -484,8 +539,19 @@ function normalizeOptions(
       continue;
     }
     const row = option as Record<string, unknown>;
-    if (typeof row.id !== "string" || row.id === "" || typeof row.label !== "string" || row.label === "") {
+    if (typeof row.id !== "string" || row.id === "") {
       errors.push({ path: `${path}.${index}`, message: "option needs a non-empty id and label" });
+      ok = false;
+      continue;
+    }
+    const labelErrors: FieldError[] = [];
+    const label = normalizeLocalizedText(row.label, `${path}.${index}.label`, labelErrors, { required: true });
+    if (label == null) {
+      if (typeof row.label === "string" || row.label == null) {
+        errors.push({ path: `${path}.${index}`, message: "option needs a non-empty id and label" });
+      } else {
+        errors.push(...labelErrors);
+      }
       ok = false;
       continue;
     }
@@ -494,7 +560,7 @@ function normalizeOptions(
       ok = false;
     }
     ids.add(row.id);
-    options.push({ id: row.id, label: row.label });
+    options.push({ id: row.id, label });
   }
   return { ok, options, ids };
 }

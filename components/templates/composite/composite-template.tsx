@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { boundValue, type CardTemplate } from "@/lib/card-template";
 import type { TranscriptLine } from "@/lib/feed-types";
+import { resolveLocalizedTerms, resolveLocalizedText, type Locale } from "@/lib/i18n";
 import type { PresentationKind, RevealMode } from "@/lib/template-schemas";
 import { useI18n } from "../../i18n-provider";
 import { PresentationView } from "./presentations";
@@ -30,11 +31,11 @@ export function CompositeTemplate({
   progress: number;
   onJumpToSentence?: (sentenceIndex: number) => void;
 }) {
-  const { t } = useI18n();
-  const title = String(boundValue(data, template.binds, "title") ?? "");
-  const presentation = readPresentation(boundValue(data, template.binds, "presentation"));
-  const tasks = readTasks(boundValue(data, template.binds, "tasks"));
-  const lines = resolveTranscriptLines(presentation.blocks ?? [], transcript);
+  const { locale, t } = useI18n();
+  const title = resolveLocalizedText(boundValue(data, template.binds, "title"), locale);
+  const presentation = readPresentation(boundValue(data, template.binds, "presentation"), locale);
+  const tasks = readTasks(boundValue(data, template.binds, "tasks"), locale);
+  const lines = resolveTranscriptLines(presentation.blocks ?? [], transcript, locale);
   const hasTasks = tasks.length > 0;
   const hasTranscript = lines.length > 0 || Boolean(presentation.notes);
 
@@ -154,14 +155,22 @@ export function CompositeTemplate({
   );
 }
 
-function resolveTranscriptLines(blocks: PresentationBlock[], transcript: TranscriptLine[]): PresentationBlock[] {
+function resolveTranscriptLines(
+  blocks: PresentationBlock[],
+  transcript: TranscriptLine[],
+  locale: Locale,
+): PresentationBlock[] {
   if (blocks.length > 0) return blocks;
-  return transcript.map((item) => ({
-    speaker: item.speaker || undefined,
-    text: item.line,
-    translation: item.translation,
-    terms: item.terms ?? [],
-  }));
+  return transcript.map((item) => {
+    const speaker = resolveLocalizedText(item.speaker, locale);
+    const translation = resolveLocalizedText(item.translation, locale);
+    return {
+      speaker: speaker || undefined,
+      text: item.line,
+      translation: translation || undefined,
+      terms: resolveLocalizedTerms(item.terms, locale),
+    };
+  });
 }
 
 function isTaskOpen(task: CompositeTask, progress: number): boolean {
@@ -171,50 +180,55 @@ function isTaskOpen(task: CompositeTask, progress: number): boolean {
   return progress >= (mode === "after" ? 0.98 : ratio);
 }
 
-function readPresentation(value: unknown): CompositePresentation {
+function readPresentation(value: unknown, locale: Locale): CompositePresentation {
   const row = asRecord(value) ?? {};
   const kind: PresentationKind = row.kind === "article" || row.kind === "dialogue" ? row.kind : "brief";
+  const summary = resolveLocalizedText(row.summary, locale);
+  const notes = resolveLocalizedText(row.notes, locale);
   return {
     kind,
-    summary: typeof row.summary === "string" ? row.summary : undefined,
-    blocks: Array.isArray(row.blocks) ? row.blocks.flatMap(readBlock) : [],
-    notes: typeof row.notes === "string" ? row.notes : undefined,
+    summary: summary || undefined,
+    blocks: Array.isArray(row.blocks) ? row.blocks.flatMap((block) => readBlock(block, locale)) : [],
+    notes: notes || undefined,
   };
 }
 
-function readBlock(value: unknown): PresentationBlock[] {
+function readBlock(value: unknown, locale: Locale): PresentationBlock[] {
   const row = asRecord(value);
   if (!row || typeof row.text !== "string" || row.text === "") return [];
+  const speaker = resolveLocalizedText(row.speaker, locale);
+  const translation = resolveLocalizedText(row.translation, locale);
   return [
     {
-      speaker: typeof row.speaker === "string" ? row.speaker : undefined,
+      speaker: speaker || undefined,
       text: row.text,
-      translation: typeof row.translation === "string" ? row.translation : undefined,
-      terms: Array.isArray(row.terms) ? row.terms.filter((term): term is string => typeof term === "string") : [],
+      translation: translation || undefined,
+      terms: resolveLocalizedTerms(row.terms, locale),
     },
   ];
 }
 
-function readTasks(value: unknown): CompositeTask[] {
+function readTasks(value: unknown, locale: Locale): CompositeTask[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap(readTask);
+  return value.flatMap((task) => readTask(task, locale));
 }
 
-function readTask(value: unknown): CompositeTask[] {
+function readTask(value: unknown, locale: Locale): CompositeTask[] {
   const row = asRecord(value);
-  if (!row || typeof row.id !== "string" || row.id === "" || typeof row.prompt !== "string" || row.prompt === "") return [];
+  const prompt = row ? resolveLocalizedText(row.prompt, locale) : "";
+  if (!row || typeof row.id !== "string" || row.id === "" || prompt === "") return [];
   const revealMode = isRevealMode(row.revealMode) ? row.revealMode : undefined;
   const revealRatio = typeof row.revealRatio === "number" ? row.revealRatio : undefined;
   const evidenceSentenceIndex = Number.isInteger(row.evidenceSentenceIndex) ? (row.evidenceSentenceIndex as number) : undefined;
   const base = {
     id: row.id,
-    prompt: row.prompt,
+    prompt,
     ...(revealMode ? { revealMode } : {}),
     ...(revealRatio !== undefined ? { revealRatio } : {}),
     ...(evidenceSentenceIndex !== undefined ? { evidenceSentenceIndex } : {}),
   };
   if (row.kind === "single_choice" && Array.isArray(row.options) && typeof row.answerId === "string") {
-    const options = row.options.flatMap(readOption);
+    const options = row.options.flatMap((option) => readOption(option, locale));
     if (options.length === 0) return [];
     return [{ ...base, kind: "single_choice", options, answerId: row.answerId }];
   }
@@ -226,10 +240,11 @@ function readTask(value: unknown): CompositeTask[] {
   return [];
 }
 
-function readOption(value: unknown): ChoiceOption[] {
+function readOption(value: unknown, locale: Locale): ChoiceOption[] {
   const row = asRecord(value);
-  if (!row || typeof row.id !== "string" || row.id === "" || typeof row.label !== "string" || row.label === "") return [];
-  return [{ id: row.id, label: row.label }];
+  const label = row ? resolveLocalizedText(row.label, locale) : "";
+  if (!row || typeof row.id !== "string" || row.id === "" || label === "") return [];
+  return [{ id: row.id, label }];
 }
 
 function readSegment(value: unknown): ClozeSegment[] {
