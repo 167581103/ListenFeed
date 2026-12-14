@@ -106,3 +106,62 @@ test("composite evidenceSentenceIndex must point at a transcript line", () => {
   const details = parsed.error.details as { path: string }[];
   assert.ok(details.some((detail) => detail.path === "data.tasks.0.evidenceSentenceIndex"));
 });
+
+test("upsert accepts localized transcript speaker, translation, and terms", () => {
+  const parsed = parseToolCall("upsert_card", {
+    externalId: "mix-i18n",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: {
+      title: { en: "Ordering coffee", "zh-CN": "点咖啡", ja: "コーヒー注文" },
+      presentation: { kind: "dialogue" },
+      tasks: [
+        {
+          id: "where",
+          kind: "single_choice",
+          prompt: { en: "Where are they?", "zh-CN": "他们在哪里？", ja: "どこにいますか？" },
+          options: [
+            { id: "cafe", label: { en: "Cafe", "zh-CN": "咖啡馆", ja: "カフェ" } },
+            { id: "station", label: { en: "Station", "zh-CN": "车站", ja: "駅" } },
+          ],
+          answerId: "cafe",
+        },
+      ],
+    },
+    transcript: [
+      {
+        speaker: { en: "Customer", "zh-CN": "顾客", ja: "客" },
+        line: "Coffee, please.",
+        translation: { en: "Coffee, please.", "zh-CN": "请给我咖啡。", ja: "コーヒーをお願いします。" },
+        terms: { en: ["please: polite request"], "zh-CN": ["please：礼貌请求"] },
+      },
+    ],
+  });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok || parsed.tool.name !== "upsert_card") return;
+  assert.deepEqual(parsed.tool.transcript[0].speaker, { en: "Customer", "zh-CN": "顾客", ja: "客" });
+  assert.deepEqual(parsed.tool.transcript[0].terms, { en: ["please: polite request"], "zh-CN": ["please：礼貌请求"] });
+});
+
+test("upsert rejects unsupported locales in transcript", () => {
+  const parsed = parseToolCall("upsert_card", {
+    externalId: "mix-bad-i18n",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: compositeData(0),
+    transcript: [
+      {
+        speaker: { es: "Cliente" },
+        line: "Coffee, please.",
+      },
+    ],
+  });
+  assert.equal(parsed.ok, false);
+  if (!parsed.ok) assert.equal(parsed.error.code, "INVALID_INPUT");
+});

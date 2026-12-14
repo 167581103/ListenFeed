@@ -1,3 +1,9 @@
+import {
+  DEFAULT_LOCALE,
+  isLocalizedMap,
+  resolveLocalizedTerms,
+  resolveLocalizedText,
+} from "../../lib/i18n";
 import type { ParsedTool, Scope } from "../../lib/mcp-contract";
 import { allows, requireScope, type Actor } from "./auth";
 import { bucketFor, bucketName, findAudio, objectKey, presignPut, requireUploaded } from "./audio";
@@ -231,7 +237,7 @@ async function writeCard(
       WHERE external_id = $1 AND visibility = $2 AND owner_id IS NOT DISTINCT FROM $3::uuid`,
     [tool.externalId, tool.visibility, ownerId],
   );
-  const title = String(tool.data.title ?? tool.externalId);
+  const title = resolveLocalizedText(tool.data.title, DEFAULT_LOCALE) || tool.externalId;
   const notes = cardNotes(tool.data);
   const level = tool.features.level ?? "A1";
   const mode = cardLearningMode(tool);
@@ -337,17 +343,23 @@ async function replaceChildren(sql: Sql, feedItemId: string, tool: UpsertTool, p
     }
   }
   for (const [index, line] of tool.transcript.entries()) {
+    const i18nPayload: Record<string, unknown> = {};
+    if (isLocalizedMap(line.speaker)) i18nPayload.speaker = line.speaker;
+    if (isLocalizedMap(line.translation)) i18nPayload.translation = line.translation;
+    if (isLocalizedMap(line.terms)) i18nPayload.terms = line.terms;
+    const i18nJson = Object.keys(i18nPayload).length > 0 ? JSON.stringify(i18nPayload) : null;
     await sql.query(
       `INSERT INTO transcript_lines
-         (feed_item_id, speaker_key, speaker_label, line, translation, terms, position, start_ms, end_ms)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         (feed_item_id, speaker_key, speaker_label, line, translation, terms, i18n, position, start_ms, end_ms)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
       [
         feedItemId,
         `l${index}`,
-        line.speaker,
+        resolveLocalizedText(line.speaker, DEFAULT_LOCALE),
         line.line,
-        line.translation ?? null,
-        line.terms ?? [],
+        line.translation == null ? null : resolveLocalizedText(line.translation, DEFAULT_LOCALE),
+        resolveLocalizedTerms(line.terms, DEFAULT_LOCALE),
+        i18nJson,
         index,
         line.startMs ?? null,
         line.endMs ?? null,
@@ -395,11 +407,11 @@ async function findPool(sql: Sql, visibility: string, ownerId: string | null, sl
 }
 
 function cardNotes(data: Record<string, unknown>): string {
-  if (typeof data.notes === "string") return data.notes;
+  const direct = resolveLocalizedText(data.notes, DEFAULT_LOCALE);
+  if (direct) return direct;
   const presentation = data.presentation;
   if (!presentation || typeof presentation !== "object" || Array.isArray(presentation)) return "";
-  const notes = (presentation as Record<string, unknown>).notes;
-  return typeof notes === "string" ? notes : "";
+  return resolveLocalizedText((presentation as Record<string, unknown>).notes, DEFAULT_LOCALE);
 }
 
 function cardLearningMode(tool: UpsertTool): "quiz" | "sentence-listening" {

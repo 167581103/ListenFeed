@@ -1,4 +1,11 @@
 import type { FeedItemFeatures, LearningMode, ListeningOption, TranscriptLine } from "./feed-types";
+import {
+  DEFAULT_LOCALE,
+  isLocalizedMap,
+  resolveLocalizedText,
+  type LocalizedTerms,
+  type LocalizedText,
+} from "./i18n";
 import type { PublishableItem } from "./pool-snapshot";
 
 export const FEED_ITEM_SELECT = `
@@ -38,6 +45,7 @@ SELECT fi.external_id AS id,
            'line', t.line,
            'translation', t.translation,
            'terms', t.terms,
+           'i18n', t.i18n,
            'startMs', t.start_ms,
            'endMs', t.end_ms
          ) ORDER BY t.position)
@@ -63,14 +71,15 @@ export function toPublishableItem(row: Record<string, unknown>): PublishableItem
   const audioBase =
     visibility === "private" && ownerId ? `/users/${ownerId}/audio/${hash}` : `/audio/${hash}`;
   const includeWebm = visibility === "public" || (webmSize != null && webmSize > 0);
-  const transcript = (row.transcript as TranscriptLine[] | null) ?? [];
+  const transcript = normalizeTranscriptRows(row.transcript);
   const options = (row.options as ListeningOption[] | null) ?? [];
-  const question =
-    typeof cardData?.title === "string" && cardData.title !== "" ? cardData.title : String(row.question ?? "");
+  const cardTitle = resolveLocalizedText(cardData?.title, DEFAULT_LOCALE);
+  const question = cardTitle !== "" ? cardTitle : String(row.question ?? "");
   const presentationNotes = presentationNotesFrom(cardData);
-  const notes =
-    typeof cardData?.notes === "string"
-      ? cardData.notes
+  const cardNotes = localizedTextOrUndefined(cardData?.notes);
+  const notes: LocalizedText | undefined =
+    cardNotes !== undefined
+      ? cardNotes
       : presentationNotes !== undefined
         ? presentationNotes
         : learningMode === "sentence-listening" && typeof row.explanation === "string" && row.explanation !== ""
@@ -128,9 +137,46 @@ export function toPublishableItem(row: Record<string, unknown>): PublishableItem
   };
 }
 
-function presentationNotesFrom(data: Record<string, unknown> | null): string | undefined {
+function presentationNotesFrom(data: Record<string, unknown> | null): LocalizedText | undefined {
   const presentation = asRecord(data?.presentation);
-  return typeof presentation?.notes === "string" ? presentation.notes : undefined;
+  return localizedTextOrUndefined(presentation?.notes);
+}
+
+function localizedTextOrUndefined(value: unknown): LocalizedText | undefined {
+  if (typeof value === "string") return value;
+  if (isLocalizedMap(value)) return value as LocalizedText;
+  return undefined;
+}
+
+function localizedTermsOrFallback(value: unknown, fallback: string[]): LocalizedTerms {
+  if (isLocalizedMap(value)) return value as LocalizedTerms;
+  if (Array.isArray(value)) return value.filter((term): term is string => typeof term === "string");
+  return fallback;
+}
+
+function normalizeTranscriptRows(raw: unknown): TranscriptLine[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const row = entry as Record<string, unknown>;
+    if (typeof row.line !== "string") return [];
+    const i18n = asRecord(row.i18n);
+    const speaker = localizedTextOrUndefined(i18n?.speaker) ?? localizedTextOrUndefined(row.speaker) ?? "";
+    const translation = localizedTextOrUndefined(i18n?.translation) ?? localizedTextOrUndefined(row.translation);
+    const baseTerms = Array.isArray(row.terms)
+      ? row.terms.filter((term): term is string => typeof term === "string")
+      : [];
+    const terms = i18n?.terms !== undefined ? localizedTermsOrFallback(i18n.terms, baseTerms) : localizedTermsOrFallback(row.terms, baseTerms);
+    const line: TranscriptLine = {
+      speaker,
+      line: row.line,
+      terms,
+    };
+    if (translation !== undefined) line.translation = translation;
+    if (typeof row.startMs === "number") line.startMs = row.startMs;
+    if (typeof row.endMs === "number") line.endMs = row.endMs;
+    return [line];
+  });
 }
 
 function optionsFrom(data: Record<string, unknown> | null, fallback: ListeningOption[]): ListeningOption[] {
@@ -156,10 +202,10 @@ function transcriptFrom(data: Record<string, unknown> | null, fallback: Transcri
     if (typeof row.text !== "string") return [];
     return [
       {
-        speaker: typeof row.speaker === "string" ? row.speaker : "",
+        speaker: localizedTextOrUndefined(row.speaker) ?? "",
         line: row.text,
-        translation: typeof row.translation === "string" ? row.translation : undefined,
-        terms: Array.isArray(row.terms) ? row.terms.filter((term): term is string => typeof term === "string") : [],
+        translation: localizedTextOrUndefined(row.translation),
+        terms: localizedTermsOrFallback(row.terms, []),
       },
     ];
   });

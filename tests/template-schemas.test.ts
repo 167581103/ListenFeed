@@ -220,7 +220,12 @@ test("composite single_choice options stay between 2 and 6", () => {
 });
 
 test("catalog examples match their schemas", () => {
-  const catalog = templateCatalog() as { templates: { templateId: string; version: number; example: unknown }[] };
+  const catalog = templateCatalog() as {
+    i18n: { locales: string[]; defaultLocale: string };
+    templates: { templateId: string; version: number; example: unknown }[];
+  };
+  assert.deepEqual(catalog.i18n.locales, ["en", "zh-CN", "ja"]);
+  assert.equal(catalog.i18n.defaultLocale, "en");
   assert.deepEqual(
     catalog.templates.map((entry) => entry.templateId),
     ["choice", "read", "composite"],
@@ -228,5 +233,65 @@ test("catalog examples match their schemas", () => {
   for (const entry of catalog.templates) {
     const result = validateTemplateData(entry.templateId, entry.version, entry.example);
     assert.equal(result.ok, true, JSON.stringify(result));
+  }
+});
+
+test("composite accepts localized maps and rejects unsupported locales", () => {
+  const valid = validateTemplateData("composite", 1, {
+    title: { en: "Ordering coffee", "zh-CN": "点咖啡", ja: "コーヒー注文" },
+    presentation: {
+      kind: "dialogue",
+      summary: { en: "At a cafe.", "zh-CN": "在咖啡馆。", ja: "カフェで。" },
+      notes: { en: "Polite request.", "zh-CN": "礼貌点单。", ja: "丁寧な注文。" },
+      blocks: [
+        {
+          speaker: { en: "Customer", "zh-CN": "顾客", ja: "客" },
+          text: "Coffee, please.",
+          translation: { en: "Coffee, please.", "zh-CN": "请给我咖啡。", ja: "コーヒーをお願いします。" },
+          terms: { en: ["please: polite request"], "zh-CN": ["please：礼貌请求"] },
+        },
+      ],
+    },
+    tasks: [
+      {
+        id: "where",
+        kind: "single_choice",
+        prompt: { en: "Where are they?", "zh-CN": "他们在哪里？" },
+        options: [
+          { id: "cafe", label: { en: "Cafe", "zh-CN": "咖啡馆" } },
+          { id: "station", label: { en: "Station", "zh-CN": "车站" } },
+        ],
+        answerId: "cafe",
+      },
+    ],
+  });
+  assert.equal(valid.ok, true, JSON.stringify(valid));
+
+  const invalid = validateTemplateData("composite", 1, {
+    title: { en: "Ordering coffee", ko: "커피 주문" },
+    presentation: { kind: "brief", summary: {} },
+    tasks: [
+      {
+        id: "where",
+        kind: "single_choice",
+        prompt: { fr: "Où ?" },
+        options: [
+          { id: "cafe", label: { en: "" } },
+          { id: "station", label: "Station" },
+        ],
+        answerId: "cafe",
+      },
+    ],
+  });
+  assert.equal(invalid.ok, false);
+  if (invalid.ok) return;
+  const paths = invalid.errors.map((error) => error.path);
+  for (const path of [
+    "data.title.ko",
+    "data.presentation.summary",
+    "data.tasks.0.prompt.fr",
+    "data.tasks.0.options.0.label.en",
+  ]) {
+    assert.ok(paths.includes(path), path);
   }
 });

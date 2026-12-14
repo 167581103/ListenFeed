@@ -59,9 +59,9 @@ CDN 模板  choice/1.json  ──┐
 | 字段 | 内容 |
 | --- | --- |
 | `kind` | `brief`、`article`、`dialogue`（决定原译文视图的排版形态） |
-| `summary` | 可选。导语或背景 |
-| `blocks` | 可选，缺省 `[]`。省略时原译文视图直接复用卡片的 `transcript`。每项 `text` 为非空字符串，`speaker`、`translation` 可选，`terms` 缺省 `[]` |
-| `notes` | 可选。原译文展开后显示 |
+| `summary` | 可选 `LocalizedText`。导语或背景 |
+| `blocks` | 可选，缺省 `[]`。省略时原译文视图直接复用卡片的 `transcript`。每项 `text` 为非空字符串，`speaker`、`translation` 为可选 `LocalizedText`，`terms` 缺省 `[]`（支持 `LocalizedTerms`） |
+| `notes` | 可选 `LocalizedText`。原译文展开后显示 |
 
 `tasks` 缺省 `[]`，最多 3 项。同一张卡里 `id` 不重复。
 
@@ -69,12 +69,14 @@ CDN 模板  choice/1.json  ──┐
 | --- | --- |
 | `id` | 非空字符串 |
 | `kind` | `single_choice`、`cloze` |
-| `prompt` | 非空字符串 |
+| `prompt` | 非空 `LocalizedText` |
 | `revealMode` | `before`、`at_ratio`、`after`。缺省：`single_choice` 为 `at_ratio`，`cloze` 为 `before` |
 | `revealRatio` | 缺省 `0.68`。0 到 1 |
 | `evidenceSentenceIndex` | 可选，非负整数，指向 `transcript` 的下标 |
 
-`single_choice` 另有 `options`（2 到 6 项，`id` 不重复）和 `answerId`。`cloze` 另有 `segments`：`{ type: "text", value }` 或 `{ type: "blank", id, answer, choices }`。空位 1 到 5 个，`choices` 为 2 到 6 个且包含 `answer`。
+`single_choice` 另有 `options`（2 到 6 项，`id` 不重复，`label` 为 `LocalizedText`）和 `answerId`。`cloze` 另有 `segments`：`{ type: "text", value }` 或 `{ type: "blank", id, answer, choices }`。空位 1 到 5 个，`choices` 为 2 到 6 个且包含 `answer`。
+
+多语解析：`LocalizedText` 为纯字符串或 `{ en, "zh-CN", ja }` 对象，`LocalizedTerms` 为字符串数组或 `{ en, "zh-CN", ja }` 对象。前端与精听页按「当前界面语言 → `en` → 首个可用值」解析。目标语音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的文本与候选词）保持纯字符串。
 
 `revealMode`：
 
