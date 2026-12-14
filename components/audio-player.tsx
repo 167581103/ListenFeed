@@ -11,7 +11,6 @@ import {
   type PointerEvent,
 } from "react";
 import {
-  buildWaveformBars,
   formatAudioTime,
   formatPlaybackRate,
   nextPlaybackRate,
@@ -21,8 +20,8 @@ import { resolveLocalizedText } from "@/lib/i18n";
 import type { ListeningSegment } from "@/lib/listening-segments";
 import type { FeedAudioController } from "@/lib/use-feed-audio";
 import { useI18n } from "./i18n-provider";
+import { SpectrumScrubber } from "./spectrum-scrubber";
 
-const WAVEFORM_BAR_COUNT = 56;
 const LONG_PRESS_MS = 180;
 const DRAG_START_PX = 6;
 const VERTICAL_CANCEL_PX = 10;
@@ -40,7 +39,6 @@ type PointerGesture = {
 };
 
 export function AudioPlayer({
-  itemId,
   segments,
   fallbackDurationMs,
   isActive,
@@ -54,7 +52,6 @@ export function AudioPlayer({
   onSeek,
   onToggleCc,
 }: {
-  itemId: string;
   segments: ListeningSegment[];
   fallbackDurationMs: number;
   isActive: boolean;
@@ -112,11 +109,6 @@ export function AudioPlayer({
     if (!isScrubbingActive || !hasSegments) return -1;
     return segmentIndexAtTime(segments, displayTimeMs);
   }, [displayTimeMs, hasSegments, isScrubbingActive, segments]);
-
-  const bars = useMemo(
-    () => buildWaveformBars(itemId, segments, effectiveDurationMs, WAVEFORM_BAR_COUNT),
-    [effectiveDurationMs, itemId, segments],
-  );
 
   const clearTimer = useCallback(() => {
     const gesture = gestureRef.current;
@@ -334,7 +326,6 @@ export function AudioPlayer({
   };
 
   const atLastSentence = hasSegments && currentSentenceIdx >= segments.length - 1;
-  const filledBars = Math.round(displayRatio * bars.length);
 
   return (
     <div
@@ -391,15 +382,12 @@ export function AudioPlayer({
         onContextMenu={(event) => event.preventDefault()}
         onKeyDown={handleTrackKeyDown}
       >
-        <div className="waveform-bars" aria-hidden="true">
-          {bars.map((height, i) => (
-            <span
-              key={i}
-              className={`waveform-bar${i < filledBars ? " filled" : ""}`}
-              style={{ height: `${Math.round(height * 100)}%` }}
-            />
-          ))}
-        </div>
+        <SpectrumScrubber
+          progress={displayRatio}
+          playing={isPlaying && !isScrubbingActive}
+          active={isActive}
+          readSamples={audio.readSpectrumSamples}
+        />
         <span
           className={`waveform-thumb${isScrubbingActive ? " visible" : ""}`}
           style={{ left: `${displayRatio * 100}%` }}

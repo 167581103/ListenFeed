@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   adjacentSentenceIndex,
-  buildWaveformBars,
   formatAudioTime,
   formatPlaybackRate,
   nextPlaybackRate,
@@ -72,16 +71,4 @@ test("adjacentSentenceIndex moves backward and forward within bounds", () => {
   assert.equal(adjacentSentenceIndex(sampleSegments, 1, -1), 0);
   assert.equal(adjacentSentenceIndex(sampleSegments, 1, 1), 2);
   assert.equal(adjacentSentenceIndex(sampleSegments, 2, 1), 2);
-});
-
-test("buildWaveformBars is deterministic and quiets gaps between sentences", () => {
-  const first = buildWaveformBars("card-42", sampleSegments, 12_000, 48);
-  const second = buildWaveformBars("card-42", sampleSegments, 12_000, 48);
-  assert.deepEqual(first, second);
-  assert.equal(first.length, 48);
-  for (const h of first) {
-    assert.ok(h >= 0.14 && h <= 1, `unexpected bar height ${h}`);
-  }
-  // Bar at 0..250ms is before the first sentence (starts at 500ms) -> quiet bar.
-  assert.ok(first[0] <= 0.25);
 });

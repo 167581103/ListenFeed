@@ -230,7 +230,6 @@ export function FeedSurface({
 
       <div className="surface-player">
         <AudioPlayer
-          itemId={item.id}
           segments={segments}
           fallbackDurationMs={item.durationMs}
           isActive={isActive}

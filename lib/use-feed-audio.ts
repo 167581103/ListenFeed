@@ -6,6 +6,26 @@ import { normalizePlaybackRate, type PlaybackRate } from "./audio-player";
 const SEGMENT_TOLERANCE_SEC = 0.03;
 const BUFFER_DELAY_MS = 150;
 const PLAYBACK_RATE_STORAGE_KEY = "listenfeed.playbackRate";
+const SPECTRUM_FFT_SIZE = 2048;
+
+type AudioGraph = {
+  context: AudioContext;
+  analyser: AnalyserNode;
+  connected: boolean;
+};
+
+function createWebAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const Ctor =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  try {
+    return new Ctor();
+  } catch {
+    return null;
+  }
+}
 
 function loadPlaybackRate(): PlaybackRate {
   try {
@@ -45,6 +65,8 @@ export type FeedAudioController = {
   setPlaybackRate: (rate: number) => void;
   pause: () => void;
   resume: (options?: { clearSegment?: boolean }) => void;
+  /** Reads latest raw mono PCM samples into `target` and returns sampleRate, or null if unavailable. */
+  readSpectrumSamples: (target: Float32Array) => number | null;
 };
 
 /**
@@ -70,6 +92,7 @@ export function useFeedAudio({
   controller: FeedAudioController;
 } {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioGraphRef = useRef<AudioGraph | null>(null);
   const loadedUrlRef = useRef<string | null>(null);
   const activeKeyRef = useRef<string | null>(null);
   const segmentEndRef = useRef<number | null>(null);
@@ -90,6 +113,82 @@ export function useFeedAudio({
   const [buffering, setBuffering] = useState(false);
   const [playBlocked, setPlayBlocked] = useState(false);
   const [pausedAtSegmentEnd, setPausedAtSegmentEnd] = useState(false);
+
+  const attachAudioGraphIfRunning = useCallback((audio: HTMLAudioElement, graph: AudioGraph) => {
+    if (graph.connected || graph.context.state !== "running") return;
+    try {
+      const source = graph.context.createMediaElementSource(audio);
+      source.connect(graph.analyser);
+      graph.analyser.connect(graph.context.destination);
+      graph.connected = true;
+    } catch {
+      // Keep native <audio> playback intact if Web Audio connection is refused.
+    }
+  }, []);
+
+  /**
+   * Lazily sets up Web Audio analysis without ever muting native <audio> autoplay:
+   * the MediaElementAudioSourceNode is only wired once AudioContext is running.
+   */
+  const ensureAudioGraph = useCallback(
+    (audio: HTMLAudioElement) => {
+      let graph = audioGraphRef.current;
+      if (!graph) {
+        const context = createWebAudioContext();
+        if (!context) return;
+        const analyser = context.createAnalyser();
+        analyser.fftSize = SPECTRUM_FFT_SIZE;
+        analyser.smoothingTimeConstant = 0.0;
+        graph = { context, analyser, connected: false };
+        audioGraphRef.current = graph;
+      }
+
+      if (graph.context.state === "running") {
+        attachAudioGraphIfRunning(audio, graph);
+        return;
+      }
+
+      if (graph.context.state === "suspended") {
+        const activeGraph = graph;
+        void activeGraph.context
+          .resume()
+          .then(() => {
+            if (audioGraphRef.current !== activeGraph) return;
+            attachAudioGraphIfRunning(audio, activeGraph);
+          })
+          .catch(() => {
+            // AudioContext still awaits a user gesture; leave native <audio> untouched.
+          });
+      }
+    },
+    [attachAudioGraphIfRunning],
+  );
+
+  const readSpectrumSamples = useCallback((target: Float32Array): number | null => {
+    const graph = audioGraphRef.current;
+    if (!graph || !graph.connected || graph.context.state !== "running") return null;
+    if (target.length < graph.analyser.fftSize) return null;
+    graph.analyser.getFloatTimeDomainData(target as Float32Array<ArrayBuffer>);
+    return graph.context.sampleRate;
+  }, []);
+
+  // Unlock suspended AudioContext on the first user gesture so spectrum lights up immediately.
+  useEffect(() => {
+    const unlock = () => {
+      if (audioGraphRef.current?.connected) {
+        window.removeEventListener("pointerdown", unlock);
+        window.removeEventListener("keydown", unlock);
+        return;
+      }
+      if (audioRef.current) ensureAudioGraph(audioRef.current);
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, [ensureAudioGraph]);
 
   const cancelBufferTimer = useCallback(() => {
     if (bufferTimerRef.current !== null) {
@@ -135,12 +234,14 @@ export function useFeedAudio({
       pausedAtSegmentEndRef.current = false;
       setPausedAtSegmentEnd(false);
       audio.playbackRate = playbackRateRef.current;
+      ensureAudioGraph(audio);
       if (audio.readyState < 3) scheduleBuffering();
       void audio
         .play()
         .then(() => {
           if (playTokenRef.current !== token) return;
           audio.playbackRate = playbackRateRef.current;
+          ensureAudioGraph(audio);
           setPlaying(!audio.paused && !audio.ended);
           setPlayBlocked(false);
         })
@@ -151,7 +252,7 @@ export function useFeedAudio({
           setPlayBlocked(true);
         });
     },
-    [clearBuffering, scheduleBuffering],
+    [clearBuffering, ensureAudioGraph, scheduleBuffering],
   );
 
   const ensureLoaded = useCallback((audio: HTMLAudioElement, url: string) => {
@@ -342,11 +443,11 @@ export function useFeedAudio({
     }
   }, [activeKey, activeUrl, cancelBufferTimer, paused, playBlocked, startPlayback]);
 
-  // Warm the next slide's MP3 into the browser HTTP cache without mounting a second <audio>.
+  // Warm the next slide's MP3 into the browser HTTP cache using CORS to match <audio crossOrigin="anonymous">.
   useEffect(() => {
     if (!nextUrl || warmedUrlsRef.current.has(nextUrl)) return;
     warmedUrlsRef.current.add(nextUrl);
-    void fetch(nextUrl, { mode: "no-cors", cache: "default" }).catch(() => {
+    void fetch(nextUrl, { mode: "cors", cache: "default" }).catch(() => {
       warmedUrlsRef.current.delete(nextUrl);
     });
   }, [nextUrl]);
@@ -356,11 +457,17 @@ export function useFeedAudio({
     return () => {
       cancelBufferTimer();
       audio?.pause();
+      const graph = audioGraphRef.current;
+      audioGraphRef.current = null;
+      if (graph) {
+        void graph.context.close().catch(() => {});
+      }
     };
   }, [cancelBufferTimer]);
 
   const audioProps: AudioHTMLAttributes<HTMLAudioElement> = {
     preload: "auto",
+    crossOrigin: "anonymous",
     onLoadedMetadata: (event) => {
       const audio = event.currentTarget;
       audio.playbackRate = playbackRateRef.current;
@@ -381,10 +488,13 @@ export function useFeedAudio({
     },
     onCanPlay: clearBuffering,
     onPlay: (event) => {
-      event.currentTarget.playbackRate = playbackRateRef.current;
+      const audio = event.currentTarget;
+      audio.playbackRate = playbackRateRef.current;
+      ensureAudioGraph(audio);
     },
-    onPlaying: () => {
+    onPlaying: (event) => {
       clearBuffering();
+      ensureAudioGraph(event.currentTarget);
       setPlaying(true);
       setPlayBlocked(false);
     },
@@ -428,6 +538,7 @@ export function useFeedAudio({
       setPlaybackRate,
       pause,
       resume,
+      readSpectrumSamples,
     },
   };
 }
