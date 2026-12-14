@@ -14,7 +14,6 @@ export type CompositePresentation = {
   kind: PresentationKind;
   summary?: string;
   blocks?: PresentationBlock[];
-  hideTranslationBeforeDone?: boolean;
   notes?: string;
 };
 
@@ -64,10 +63,17 @@ export type CompositeData = {
   tasks?: CompositeTask[];
 };
 
-export type PresentationRenderer = (props: {
+export type PresentationRendererProps = {
   presentation: CompositePresentation;
-  hideTranslation: boolean;
-}) => ReactNode;
+  lines: PresentationBlock[];
+  locked: boolean;
+  confirmOpen: boolean;
+  onRequestReveal: () => void;
+  onConfirmReveal: () => void;
+  onCancelReveal: () => void;
+};
+
+export type PresentationRenderer = (props: PresentationRendererProps) => ReactNode;
 
 export type TaskRenderer = (props: {
   task: CompositeTask;

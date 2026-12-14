@@ -1,4 +1,4 @@
-import type { PublishedItem } from "./feed-types";
+import type { PublishedItem, TranscriptLine } from "./feed-types";
 import { isTemplateId } from "./template-schemas";
 
 /**
@@ -14,6 +14,7 @@ export type CardInstance = {
   templateVersion: number;
   durationMs: number;
   audio: { mp3: string; webm?: string };
+  transcript: TranscriptLine[];
   data: Record<string, unknown>;
 };
 
@@ -30,6 +31,7 @@ export function toCardInstance(item: PublishedItem): CardInstance {
     seq: item.seq,
     durationMs: item.durationMs,
     audio: item.audio,
+    transcript: item.transcript,
   };
   if (item.data && item.templateId && isTemplateId(item.templateId) && item.templateVersion != null) {
     return {

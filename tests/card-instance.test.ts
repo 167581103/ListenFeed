@@ -63,18 +63,20 @@ test("sentence items use the read template and move lines into card data", () =>
   assert.equal(card.data.notes, "notes");
 });
 
-test("composite snapshots pass their data through", () => {
+test("composite snapshots pass their data and transcript through", () => {
   const data = {
     title: "Mix",
-    presentation: { kind: "brief", blocks: [] },
+    presentation: { kind: "dialogue" },
     tasks: [{ id: "q", kind: "single_choice" }],
   };
+  const transcript = [{ speaker: "A", line: "Hello", translation: "你好" }];
   const card = toCardInstance(
     item({
       templateId: "composite",
       templateVersion: 1,
       question: "Projected question",
       data,
+      transcript,
       options: [
         { id: "a", label: "A" },
         { id: "b", label: "B" },
@@ -86,4 +88,5 @@ test("composite snapshots pass their data through", () => {
   assert.equal(card.templateVersion, 1);
   assert.equal(card.data, data);
   assert.equal(card.data.title, "Mix");
+  assert.deepEqual(card.transcript, transcript);
 });

@@ -27,6 +27,13 @@ export const ja: MessageCatalog = {
   "composite.submit": "提出",
   "composite.taskLabel": "練習",
   "composite.blank": "空欄{n}",
+  "composite.viewTranscript": "原文・訳",
+  "composite.viewPractice": "練習",
+  "composite.redactedHint": "原文と訳は隠れています。タップして表示できます",
+  "composite.redactedBlockLabel": "{n}文目の原文と訳を表示",
+  "composite.revealPrompt": "まだ練習中ですが、先に原文と訳を表示しますか？",
+  "composite.revealConfirm": "表示する",
+  "composite.revealCancel": "隠したまま",
 
   "listening.sectionLabel": "精聴",
   "listening.back": "戻る",

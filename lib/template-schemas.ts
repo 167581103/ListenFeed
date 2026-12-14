@@ -92,7 +92,7 @@ export function templateCatalog(): unknown {
       {
         templateId: "composite",
         version: 1,
-        description: "复合卡片。上方是呈现，下方按顺序做题。答错后可以跳到对应句精听。",
+        description: "复合卡片。默认展示顺序任务，顶部可切换到原译文视图（复用 transcript；未答完时以矩形遮蔽，点击后确认展开，答完自动展开）。答错可直跳对应句精听。",
         data: {
           type: "object",
           required: ["title", "presentation"],
@@ -117,7 +117,6 @@ export function templateCatalog(): unknown {
                     },
                   },
                 },
-                hideTranslationBeforeDone: { type: "boolean" },
                 notes: { type: "string" },
               },
             },
@@ -147,11 +146,6 @@ export function templateCatalog(): unknown {
           presentation: {
             kind: "dialogue",
             summary: "Two people at a cafe.",
-            blocks: [
-              { speaker: "A", text: "Coffee, please.", translation: "请给我咖啡。", terms: ["coffee"] },
-              { speaker: "B", text: "Here you are.", translation: "给您。", terms: [] },
-            ],
-            hideTranslationBeforeDone: true,
             notes: "点单时用 please。",
           },
           tasks: [
@@ -290,19 +284,8 @@ function normalizePresentation(value: unknown, errors: FieldError[]): Record<str
       failed = true;
     } else summary = row.summary;
   }
-  const blocksRequired = row.kind === "article" || row.kind === "dialogue";
-  const blocks = normalizeBlocks(row.blocks, "data.presentation.blocks", errors, blocksRequired);
+  const blocks = normalizeBlocks(row.blocks, "data.presentation.blocks", errors, false);
   if (blocks == null) failed = true;
-  let hideTranslationBeforeDone = false;
-  if (row.hideTranslationBeforeDone != null) {
-    if (typeof row.hideTranslationBeforeDone !== "boolean") {
-      errors.push({
-        path: "data.presentation.hideTranslationBeforeDone",
-        message: "hideTranslationBeforeDone must be a boolean",
-      });
-      failed = true;
-    } else hideTranslationBeforeDone = row.hideTranslationBeforeDone;
-  }
   let notes: string | undefined;
   if (row.notes != null) {
     if (typeof row.notes !== "string") {
@@ -315,7 +298,6 @@ function normalizePresentation(value: unknown, errors: FieldError[]): Record<str
     kind: row.kind,
     ...(summary !== undefined ? { summary } : {}),
     blocks,
-    hideTranslationBeforeDone,
     ...(notes !== undefined ? { notes } : {}),
   };
 }

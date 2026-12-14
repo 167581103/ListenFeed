@@ -25,6 +25,13 @@ export const zhCN = {
   "composite.submit": "提交",
   "composite.taskLabel": "练习",
   "composite.blank": "第 {n} 空",
+  "composite.viewTranscript": "原译文",
+  "composite.viewPractice": "交互",
+  "composite.redactedHint": "原译文默认隐藏，点击矩形可确认查看",
+  "composite.redactedBlockLabel": "点击查看第 {n} 句原译文",
+  "composite.revealPrompt": "答题尚未完成，要提前查看原译文吗？",
+  "composite.revealConfirm": "确认查看",
+  "composite.revealCancel": "先不看",
 
   "listening.sectionLabel": "精听",
   "listening.back": "返回",

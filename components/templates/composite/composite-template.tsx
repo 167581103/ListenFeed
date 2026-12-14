@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { boundValue, type CardTemplate } from "@/lib/card-template";
+import type { TranscriptLine } from "@/lib/feed-types";
 import type { PresentationKind, RevealMode } from "@/lib/template-schemas";
 import { useI18n } from "../../i18n-provider";
 import { PresentationView } from "./presentations";
@@ -14,14 +15,18 @@ import type {
   PresentationBlock,
 } from "./types";
 
+type StageView = "task" | "transcript";
+
 export function CompositeTemplate({
   template,
   data,
+  transcript,
   progress,
   onJumpToSentence,
 }: {
   template: CardTemplate;
   data: Record<string, unknown>;
+  transcript: TranscriptLine[];
   progress: number;
   onJumpToSentence?: (sentenceIndex: number) => void;
 }) {
@@ -29,9 +34,17 @@ export function CompositeTemplate({
   const title = String(boundValue(data, template.binds, "title") ?? "");
   const presentation = readPresentation(boundValue(data, template.binds, "presentation"));
   const tasks = readTasks(boundValue(data, template.binds, "tasks"));
+  const lines = resolveTranscriptLines(presentation.blocks ?? [], transcript);
+  const hasTasks = tasks.length > 0;
+  const hasTranscript = lines.length > 0 || Boolean(presentation.notes);
+
+  const [view, setView] = useState<StageView>(() => (hasTasks ? "task" : "transcript"));
+  const [unlockedEarly, setUnlockedEarly] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [grades, setGrades] = useState<Record<string, boolean>>({});
   const [locks, setLocks] = useState<Record<string, true>>({});
+
   const stepIndex = tasks.length === 0 ? 0 : Math.min(step, tasks.length - 1);
   const task = tasks[stepIndex];
   const open = task ? isTaskOpen(task, progress) : false;
@@ -39,56 +52,116 @@ export function CompositeTemplate({
     setLocks({ ...locks, [task.id]: true });
   }
   const revealed = !task || open || locks[task.id] === true;
-  const allDone = tasks.length === 0 || tasks.every((item) => grades[item.id] !== undefined);
-  const hideTranslation = presentation.hideTranslationBeforeDone === true && tasks.length > 0 && !allDone;
+  const allDone = !hasTasks || tasks.every((item) => grades[item.id] !== undefined);
+  const transcriptLocked = hasTasks && !allDone && !unlockedEarly;
   const grade = task ? grades[task.id] : undefined;
   const graded = grade !== undefined;
   const hasNext = stepIndex < tasks.length - 1;
   const focusIndex = task?.evidenceSentenceIndex;
   const showFocus = graded && grade === false && typeof focusIndex === "number" && focusIndex >= 0;
+  const activeView: StageView = !hasTasks ? "transcript" : view;
+
+  const toggleView = () => {
+    setConfirmOpen(false);
+    setView((current) => (current === "transcript" ? "task" : "transcript"));
+  };
 
   return (
     <div className="template-composite">
-      <h2 className="question">{title}</h2>
-      <PresentationView presentation={presentation} hideTranslation={hideTranslation} />
-      {task && (
-        <section className="composite-task" aria-label={t("composite.taskLabel")}>
-          {tasks.length > 1 && (
-            <p className="composite-step">{t("composite.step", { current: stepIndex + 1, total: tasks.length })}</p>
-          )}
-          {!revealed && <p className="composite-wait">{t("composite.listenFirst")}</p>}
-          {revealed && (
-            <TaskView
-              key={task.id}
-              task={task}
-              onGraded={(correct) => {
-                setGrades((current) => (current[task.id] !== undefined ? current : { ...current, [task.id]: correct }));
-              }}
-            />
-          )}
-          {(showFocus || (graded && hasNext)) && (
-            <div className="composite-actions">
-              {showFocus && typeof focusIndex === "number" && (
-                <button
-                  type="button"
-                  className={hasNext ? "secondary-action" : "primary-action"}
-                  onClick={() => onJumpToSentence?.(focusIndex)}
-                >
-                  {t("composite.focusSentence", { n: focusIndex + 1 })}
-                </button>
-              )}
-              {graded && hasNext && (
-                <button type="button" className="primary-action" onClick={() => setStep(stepIndex + 1)}>
-                  {t("composite.next")}
-                </button>
-              )}
-            </div>
-          )}
-          {allDone && <p className="composite-done">{t("composite.done")}</p>}
-        </section>
+      <div className="composite-header">
+        <h2 className="question">{title}</h2>
+        {hasTasks && hasTranscript && (
+          <button
+            type="button"
+            className="composite-view-toggle"
+            aria-pressed={activeView === "transcript"}
+            onClick={toggleView}
+          >
+            {activeView === "transcript" ? t("composite.viewPractice") : t("composite.viewTranscript")}
+          </button>
+        )}
+      </div>
+
+      {presentation.summary && <p className="composite-summary">{presentation.summary}</p>}
+
+      {activeView === "transcript" ? (
+        <PresentationView
+          presentation={presentation}
+          lines={lines}
+          locked={transcriptLocked}
+          confirmOpen={confirmOpen}
+          onRequestReveal={() => setConfirmOpen(true)}
+          onConfirmReveal={() => {
+            setUnlockedEarly(true);
+            setConfirmOpen(false);
+          }}
+          onCancelReveal={() => setConfirmOpen(false)}
+        />
+      ) : (
+        task && (
+          <section className="composite-task" aria-label={t("composite.taskLabel")}>
+            {tasks.length > 1 && (
+              <p className="composite-step">{t("composite.step", { current: stepIndex + 1, total: tasks.length })}</p>
+            )}
+            {!revealed && <p className="composite-wait">{t("composite.listenFirst")}</p>}
+            {revealed && (
+              <TaskView
+                key={task.id}
+                task={task}
+                onGraded={(correct) => {
+                  setGrades((current) =>
+                    current[task.id] !== undefined ? current : { ...current, [task.id]: correct },
+                  );
+                }}
+              />
+            )}
+            {(showFocus || (graded && hasNext)) && (
+              <div className="composite-actions">
+                {showFocus && typeof focusIndex === "number" && (
+                  <button
+                    type="button"
+                    className={hasNext ? "secondary-action" : "primary-action"}
+                    onClick={() => onJumpToSentence?.(focusIndex)}
+                  >
+                    {t("composite.focusSentence", { n: focusIndex + 1 })}
+                  </button>
+                )}
+                {graded && hasNext && (
+                  <button type="button" className="primary-action" onClick={() => setStep(stepIndex + 1)}>
+                    {t("composite.next")}
+                  </button>
+                )}
+              </div>
+            )}
+            {allDone && (
+              <div className="composite-done-row">
+                <p className="composite-done">{t("composite.done")}</p>
+                {hasTranscript && (
+                  <button
+                    type="button"
+                    className="secondary-action"
+                    onClick={() => setView("transcript")}
+                  >
+                    {t("composite.viewTranscript")}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        )
       )}
     </div>
   );
+}
+
+function resolveTranscriptLines(blocks: PresentationBlock[], transcript: TranscriptLine[]): PresentationBlock[] {
+  if (blocks.length > 0) return blocks;
+  return transcript.map((item) => ({
+    speaker: item.speaker || undefined,
+    text: item.line,
+    translation: item.translation,
+    terms: item.terms ?? [],
+  }));
 }
 
 function isTaskOpen(task: CompositeTask, progress: number): boolean {
@@ -105,7 +178,6 @@ function readPresentation(value: unknown): CompositePresentation {
     kind,
     summary: typeof row.summary === "string" ? row.summary : undefined,
     blocks: Array.isArray(row.blocks) ? row.blocks.flatMap(readBlock) : [],
-    hideTranslationBeforeDone: row.hideTranslationBeforeDone === true,
     notes: typeof row.notes === "string" ? row.notes : undefined,
   };
 }

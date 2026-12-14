@@ -194,7 +194,7 @@ upsert_card ── status = published ──► 快照 latest.json
 | 字段 | 约束 |
 | --- | --- |
 | `title` | 非空字符串 |
-| `presentation` | 对象。`kind` 为 `brief`、`article`、`dialogue`。`summary` 可选。`blocks`：`article` 与 `dialogue` 至少 1 项；`brief` 缺省 `[]`。每项 `text` 为非空字符串。`speaker`、`translation` 可选。`terms` 缺省 `[]`，有值时每项为非空字符串。`hideTranslationBeforeDone` 缺省 `false`。`notes` 可选 |
+| `presentation` | 对象。`kind` 为 `brief`、`article`、`dialogue`。`summary` 可选。`blocks` 可选，缺省 `[]`（省略时原译文视图直接复用 `transcript`）。每项 `text` 为非空字符串，`speaker`、`translation` 可选，`terms` 缺省 `[]`，有值时每项为非空字符串。`notes` 可选 |
 | `tasks` | 缺省 `[]`，最多 3 项 |
 
 `tasks` 的每一项：

@@ -52,17 +52,16 @@ CDN 模板  choice/1.json  ──┐
 
 ### composite@1
 
-上方是呈现，下方是任务。有多道题时，一次显示当前一道。多于一步时，任务区顶部是 `1 / 2`。
+有任务时，主卡默认显示交互视图（标题、可选导语与当前一道任务）。多于一步时，任务区顶部是 `1 / 2`。标题右侧提供「原译文 / 交互」切换按钮，一键切到原译文视图。无任务时，直接显示展开的原译文视图。
 
 `presentation`：
 
 | 字段 | 内容 |
 | --- | --- |
-| `kind` | `brief`、`article`、`dialogue` |
+| `kind` | `brief`、`article`、`dialogue`（决定原译文视图的排版形态） |
 | `summary` | 可选。导语或背景 |
-| `blocks` | `article`、`dialogue` 至少 1 项。`brief` 缺省 `[]`。每项 `text` 为非空字符串，`speaker`、`translation` 可选，`terms` 缺省 `[]` |
-| `hideTranslationBeforeDone` | 缺省 `false`。为 `true` 时，任务全部完成前不显示译文 |
-| `notes` | 可选 |
+| `blocks` | 可选，缺省 `[]`。省略时原译文视图直接复用卡片的 `transcript`。每项 `text` 为非空字符串，`speaker`、`translation` 可选，`terms` 缺省 `[]` |
+| `notes` | 可选。原译文展开后显示 |
 
 `tasks` 缺省 `[]`，最多 3 项。同一张卡里 `id` 不重复。
 
@@ -87,7 +86,9 @@ CDN 模板  choice/1.json  ──┐
 
 当前步出现之后保持出现。播放进度回落时，这一步仍保持出现。未出现时，任务区显示「先听音频」。
 
-当前步判分之后：答错且该题有 `evidenceSentenceIndex` 时，显示「精听第 N 句」，N 为下标加 1。点击后打开精听，并从该句播放。还有下一步时，主按钮是「下一步」。全部做完后显示完成；`hideTranslationBeforeDone` 为真时，这时起显示译文。
+原译文视图：有任务且尚未全部答完时，保留对话/文章结构，原文和译文用矩形遮蔽。点击任意矩形后提示是否提前查看，确认后展开。全部做完后自动展开，完成区也提供直接切入原译文的入口。
+
+当前步判分之后：答错且该题有 `evidenceSentenceIndex` 时，显示「精听第 N 句」，N 为下标加 1。点击后打开精听，并从该句播放。还有下一步时，主按钮是「下一步」。
 
 载体按 `kind` 从 `PRESENTATION_RENDERERS` 取渲染器：`brief`、`article`、`dialogue`。任务按 `kind` 从 `TASK_RENDERERS` 取渲染器：`single_choice`、`cloze`。
 

@@ -58,6 +58,7 @@ export function CardStage({
       <CompositeTemplate
         template={template}
         data={card.data}
+        transcript={card.transcript}
         progress={progress}
         onJumpToSentence={onJumpToSentence}
       />

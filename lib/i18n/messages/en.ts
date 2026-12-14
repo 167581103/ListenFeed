@@ -27,6 +27,13 @@ export const en: MessageCatalog = {
   "composite.submit": "Submit",
   "composite.taskLabel": "Practice",
   "composite.blank": "Blank {n}",
+  "composite.viewTranscript": "Transcript",
+  "composite.viewPractice": "Practice",
+  "composite.redactedHint": "Transcript is hidden. Tap any block to reveal.",
+  "composite.redactedBlockLabel": "Tap to reveal sentence {n}",
+  "composite.revealPrompt": "Tasks are not finished yet. Reveal the transcript now?",
+  "composite.revealConfirm": "Reveal",
+  "composite.revealCancel": "Keep hidden",
 
   "listening.sectionLabel": "Sentence listening",
   "listening.back": "Back",

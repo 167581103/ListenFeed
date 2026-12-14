@@ -67,32 +67,27 @@ test("composite brief defaults to empty blocks and tasks", () => {
     kind: "brief",
     summary: "A short lead.",
     blocks: [],
-    hideTranslationBeforeDone: false,
   });
   assert.deepEqual(result.data.tasks, []);
 });
 
-test("composite normalizes both task kinds and strips unknown fields", () => {
+test("composite normalizes both task kinds and allows transcript-only dialogue", () => {
   const result = validateTemplateData("composite", 1, {
     title: "Ordering coffee",
     presentation: {
       kind: "dialogue",
-      blocks: [
-        { speaker: "A", text: "Coffee, please.", translation: "请给我咖啡。", terms: ["coffee"], extra: 1 },
-        { text: "Here you are." },
-      ],
-      hideTranslationBeforeDone: true,
       notes: "点单",
+      extra: 1,
     },
     tasks: [choiceTask("where", { evidenceSentenceIndex: 0, hint: "nope" }), clozeTask("order")],
   });
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  const presentation = result.data.presentation as { blocks: { terms: string[]; speaker?: string }[]; notes: string };
-  assert.deepEqual(presentation.blocks[0].terms, ["coffee"]);
-  assert.equal(presentation.blocks[0].speaker, "A");
-  assert.deepEqual(presentation.blocks[1], { text: "Here you are.", terms: [] });
-  assert.equal("extra" in (presentation.blocks[0] as object), false);
+  const presentation = result.data.presentation as { kind: string; blocks: unknown[]; notes: string };
+  assert.equal(presentation.kind, "dialogue");
+  assert.deepEqual(presentation.blocks, []);
+  assert.equal(presentation.notes, "点单");
+  assert.equal("extra" in (presentation as object), false);
   const tasks = result.data.tasks as { id: string; kind: string; revealMode: string; revealRatio: number; hint?: string }[];
   assert.equal(tasks[0].revealMode, "at_ratio");
   assert.equal(tasks[0].revealRatio, 0.68);
@@ -113,7 +108,7 @@ test("composite rejects kinds outside the whitelist", () => {
   assert.ok(result.errors.some((error) => error.path === "data.tasks.0.kind"));
 });
 
-test("composite tasks are capped at 3 and article blocks are required", () => {
+test("composite tasks are capped at 3", () => {
   const result = validateTemplateData("composite", 1, {
     title: "T",
     presentation: { kind: "article" },
@@ -121,7 +116,6 @@ test("composite tasks are capped at 3 and article blocks are required", () => {
   });
   assert.equal(result.ok, false);
   if (result.ok) return;
-  assert.ok(result.errors.some((error) => error.path === "data.presentation.blocks"));
   assert.ok(result.errors.some((error) => error.path === "data.tasks" && error.message.includes("3")));
 });
 
