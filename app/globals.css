@@ -234,6 +234,17 @@ body {
   gap: 10px;
 }
 
+.listening-translation-mask {
+  display: block;
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
 .account-layer {
   position: absolute;
   inset: 0;
@@ -370,8 +381,14 @@ body {
   color: var(--ink);
 }
 
+.language-sublabel {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .language-options {
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .language-options button {
@@ -722,6 +739,45 @@ body {
   letter-spacing: 0.04em;
 }
 
+.composite-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.composite-step-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 36px;
+  justify-content: center;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.composite-step-tab.right,
+.composite-step-tab.missed {
+  color: var(--ink);
+}
+
+.composite-step-tab.active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.composite-step-mark {
+  font-size: 12px;
+  line-height: 1;
+}
+
 .composite-wait,
 .composite-done {
   color: var(--muted);
@@ -743,6 +799,28 @@ body {
   font-size: 18px;
   line-height: 2;
   overflow-wrap: anywhere;
+}
+
+.cloze-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: 8px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.cloze-play:active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
 }
 
 .cloze-result {
@@ -911,12 +989,28 @@ body {
   gap: 8px;
 }
 
+.composite-transcript-wrap {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.composite-transcript-wrap > .secondary-action {
+  width: 100%;
+}
+
 .composite-done-row {
   display: grid;
   gap: 10px;
 }
 
-.composite-done-row .secondary-action {
+.composite-done-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.composite-done-actions .primary-action,
+.composite-done-actions .secondary-action {
   width: 100%;
 }
 

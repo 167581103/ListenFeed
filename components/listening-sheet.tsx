@@ -4,32 +4,42 @@ import { resolveLocalizedTerms, resolveLocalizedText, type LocalizedText } from 
 import type { ListeningSegment } from "@/lib/listening-segments";
 import { useI18n } from "./i18n-provider";
 
+function translationBarWidths(text: string): { first: number; second: number | null } {
+  const first = Math.min(92, Math.max(46, 42 + (text.length % 44)));
+  const second = text.length > 28 ? Math.min(68, Math.max(28, 24 + (text.length % 32))) : null;
+  return { first, second };
+}
+
 export function ListeningSheet({
   index,
   total,
   segment,
   revealed,
+  translationRevealed,
   notes,
   onClose,
   onPrev,
   onReplay,
   onPrimary,
+  onRevealTranslation,
 }: {
   index: number;
   total: number;
   segment: ListeningSegment | null;
   revealed: boolean;
+  translationRevealed: boolean;
   notes?: LocalizedText;
   onClose: () => void;
   onPrev: () => void;
   onReplay: () => void;
   onPrimary: () => void;
+  onRevealTranslation: () => void;
 }) {
-  const { locale, t } = useI18n();
+  const { locale, translationLocale, t } = useI18n();
   const speaker = segment ? resolveLocalizedText(segment.speaker, locale) : "";
-  const translation = segment ? resolveLocalizedText(segment.translation, locale) : "";
-  const terms = segment ? resolveLocalizedTerms(segment.terms, locale) : [];
-  const localizedNotes = resolveLocalizedText(notes, locale);
+  const translation = segment ? resolveLocalizedText(segment.translation, translationLocale) : "";
+  const terms = segment ? resolveLocalizedTerms(segment.terms, translationLocale) : [];
+  const localizedNotes = resolveLocalizedText(notes, translationLocale);
   const last = total > 0 && index === total - 1;
   const primary = !segment
     ? ""
@@ -38,6 +48,7 @@ export function ListeningSheet({
       : last
         ? t("listening.replayFull")
         : t("listening.nextSentence");
+  const barWidths = translation ? translationBarWidths(translation) : null;
 
   return (
     <section className="listening-sheet" aria-label={t("listening.sectionLabel")}>
@@ -55,7 +66,24 @@ export function ListeningSheet({
           <div className="answer">
             {speaker && <p className="speaker">{speaker}</p>}
             <p className="sentence-line">{segment.line}</p>
-            {translation && <p className="translation">{translation}</p>}
+            {translation &&
+              (translationRevealed ? (
+                <p className="translation">{translation}</p>
+              ) : (
+                <button
+                  type="button"
+                  className="listening-translation-mask"
+                  aria-label={t("listening.revealTranslation")}
+                  onClick={onRevealTranslation}
+                >
+                  <span className="redacted-bars" aria-hidden="true">
+                    <span className="redacted-bar translation" style={{ width: `${barWidths!.first}%` }} />
+                    {barWidths!.second !== null && (
+                      <span className="redacted-bar translation" style={{ width: `${barWidths!.second}%` }} />
+                    )}
+                  </span>
+                </button>
+              ))}
             {terms.length > 0 && (
               <ul className="terms">
                 {terms.map((term) => (

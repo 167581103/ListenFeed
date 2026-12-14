@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { CompositeTaskAnswer } from "@/lib/practice-store";
 import type { PresentationKind, RevealMode, TaskKind } from "@/lib/template-schemas";
 
 export type { PresentationKind, RevealMode, TaskKind };
@@ -75,7 +76,13 @@ export type PresentationRendererProps = {
 
 export type PresentationRenderer = (props: PresentationRendererProps) => ReactNode;
 
-export type TaskRenderer = (props: {
+export type TaskRendererProps = {
   task: CompositeTask;
+  savedAnswer?: CompositeTaskAnswer;
+  graded: boolean;
+  onAnswerChange: (answer: CompositeTaskAnswer) => void;
   onGraded: (correct: boolean) => void;
-}) => ReactNode;
+  onPlaySentence?: (sentenceIndex: number) => void;
+};
+
+export type TaskRenderer = (props: TaskRendererProps) => ReactNode;

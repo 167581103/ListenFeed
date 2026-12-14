@@ -52,7 +52,7 @@ CDN 模板  choice/1.json  ──┐
 
 ### composite@1
 
-有任务时，主卡默认显示交互视图（标题、可选导语与当前一道任务）。多于一步时，任务区顶部是 `1 / 2`。标题右侧提供「原译文 / 交互」切换按钮，一键切到原译文视图。无任务时，直接显示展开的原译文视图。
+有任务时，主卡默认显示交互视图（标题、可选导语与当前一道任务）。多于一步时，任务区顶部提供可点击的步骤切换条（显示题号与判分状态），可随时在各题之间切换。标题右侧提供「原译文 / 交互」切换按钮，一键切到原译文视图。无任务时，直接显示展开的原译文视图。
 
 `presentation`：
 
@@ -76,7 +76,7 @@ CDN 模板  choice/1.json  ──┐
 
 `single_choice` 另有 `options`（2 到 6 项，`id` 不重复，`label` 为 `LocalizedText`）和 `answerId`。`cloze` 另有 `segments`：`{ type: "text", value }` 或 `{ type: "blank", id, answer, choices }`。空位 1 到 5 个，`choices` 为 2 到 6 个且包含 `answer`。
 
-多语解析：`LocalizedText` 为纯字符串或 `{ en, "zh-CN", ja }` 对象，`LocalizedTerms` 为字符串数组或 `{ en, "zh-CN", ja }` 对象。前端与精听页按「当前界面语言 → `en` → 首个可用值」解析。目标语音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的文本与候选词）保持纯字符串。
+多语解析：`LocalizedText` 为纯字符串或 `{ en, "zh-CN", ja }` 对象，`LocalizedTerms` 为字符串数组或 `{ en, "zh-CN", ja }` 对象。界面文案、频道名、卡片标题/导语/题干/选项按界面语言解析；译文、术语解释和学习笔记按账号页设置的译文语言解析（默认跟随界面语言），按「目标语言 → `en` → 首个可用值」回退。目标语音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的文本与候选词）保持纯字符串。精听页展开原文后，译文默认以矩形遮蔽，点击后按句显示。
 
 `revealMode`：
 
@@ -94,7 +94,9 @@ CDN 模板  choice/1.json  ──┐
 
 载体按 `kind` 从 `PRESENTATION_RENDERERS` 取渲染器：`brief`、`article`、`dialogue`。任务按 `kind` 从 `TASK_RENDERERS` 取渲染器：`single_choice`、`cloze`。
 
-`cloze` 把文本和空位排在同一行。点当前空位，再点候选词。每个空位都有词之后可以提交。判分后，每个空位标出对错；答错的空位旁边是正确答案。
+`cloze` 把文本和空位排在同一行。有 `evidenceSentenceIndex` 时，句子末尾提供精准播放按钮，点击直接播放该对应句子。点当前空位，再点候选词。每个空位都有词之后可以提交。判分后，每个空位标出对错；答错的空位旁边是正确答案。
+
+卡片的练习进度、作答记录与原译文解锁状态按卡片 ID 保存在本地浏览器中，切卡或刷新后自动恢复。全部做完后（以及原译文视图在已有作答时），提供「重新播放并练习」按钮，点击后清空该卡练习状态并从头重新播放整段音频。
 
 写入后的条目：`question` 使用 `title`。`notes` 使用 `presentation.notes`。`data` 是整份卡片数据。`tasks` 为空时 `learningMode` 为 `sentence-listening`，否则为 `quiz`。
 

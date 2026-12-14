@@ -12,10 +12,14 @@ export function CardStage({
   card,
   progress,
   onJumpToSentence,
+  onPlaySentence,
+  onReplayFull,
 }: {
   card: CardInstance;
   progress: number;
   onJumpToSentence?: (sentenceIndex: number) => void;
+  onPlaySentence?: (sentenceIndex: number) => void;
+  onReplayFull?: () => void;
 }) {
   const { t, formatError } = useI18n();
   const requestKey = `${card.templateId}@${card.templateVersion}`;
@@ -56,11 +60,15 @@ export function CardStage({
   if (template.renderer === "composite") {
     return (
       <CompositeTemplate
+        key={card.feedId}
+        feedId={card.feedId}
         template={template}
         data={card.data}
         transcript={card.transcript}
         progress={progress}
         onJumpToSentence={onJumpToSentence}
+        onPlaySentence={onPlaySentence}
+        onReplayFull={onReplayFull}
       />
     );
   }

@@ -37,6 +37,7 @@ export function FeedSurface({
   const indexRef = useRef(0);
   const [index, setIndex] = useState(0);
   const [understood, setUnderstood] = useState<number[]>([]);
+  const [revealedTranslations, setRevealedTranslations] = useState<number[]>([]);
 
   const playSegment = (nextIndex: number) => {
     const segment = segments[nextIndex];
@@ -95,6 +96,11 @@ export function FeedSurface({
     playSegment(nextIndex);
   };
 
+  const playSentence = (sentenceIndex: number) => {
+    if (segments.length === 0) return;
+    playSegment(clampSentenceIndex(sentenceIndex, segments.length));
+  };
+
   const jumpToSentence = (sentenceIndex: number) => {
     const next = clampSentenceIndex(sentenceIndex, segments.length);
     indexRef.current = next;
@@ -115,6 +121,7 @@ export function FeedSurface({
   };
 
   const revealed = understood.includes(index);
+  const translationRevealed = revealedTranslations.includes(index);
   const segment = segments[index] ?? null;
   const progress = isActive ? audio.progress : 0;
   const showBuffering = isActive && audio.buffering;
@@ -131,7 +138,13 @@ export function FeedSurface({
         </header>
 
         <div className="surface-stage">
-          <CardStage card={card} progress={progress} onJumpToSentence={jumpToSentence} />
+          <CardStage
+            card={card}
+            progress={progress}
+            onJumpToSentence={jumpToSentence}
+            onPlaySentence={playSentence}
+            onReplayFull={replayFull}
+          />
         </div>
 
         {listeningOpen && (
@@ -140,6 +153,7 @@ export function FeedSurface({
             total={segments.length}
             segment={segment}
             revealed={revealed}
+            translationRevealed={translationRevealed}
             notes={item.notes}
             onClose={() => {
               leaveListening();
@@ -150,6 +164,9 @@ export function FeedSurface({
             }}
             onReplay={replaySentence}
             onPrimary={onPrimary}
+            onRevealTranslation={() => {
+              setRevealedTranslations((current) => (current.includes(index) ? current : [...current, index]));
+            }}
           />
         )}
       </div>
