@@ -22,7 +22,12 @@ import {
   type MessageKey,
   type TranslationParams,
 } from "@/lib/i18n";
-import { loadSavedLocale, saveLocalLocale } from "@/lib/i18n/store";
+import {
+  loadSavedLocale,
+  loadSavedTranslationLocale,
+  saveLocalLocale,
+  saveLocalTranslationLocale,
+} from "@/lib/i18n/store";
 import { loadSession, updateSessionUser, type SessionUser } from "@/lib/session-store";
 
 export type ActiveLocaleSource = "account" | "manual" | "default";
@@ -30,14 +35,25 @@ export type ActiveLocaleSource = "account" | "manual" | "default";
 type I18nContextValue = {
   locale: Locale;
   persistedLocale: Locale;
+  translationLocale: Locale;
+  translationPreference: Locale | null;
+  persistedTranslationPreference: Locale | null;
   localeSource: ActiveLocaleSource;
   entryLocale: Locale | null;
   t: (key: MessageKey, params?: TranslationParams) => string;
   formatError: (error: unknown, fallbackKey: MessageKey) => string;
   previewLocale: (next: Locale) => void;
+  previewTranslationPreference: (next: Locale | null) => void;
   revertLocalePreview: () => void;
-  saveLocale: (next: Locale, token?: string | null) => Promise<SessionUser | null>;
-  applyAccountLocale: (next: Locale | null | undefined) => void;
+  saveLocale: (
+    next: Locale,
+    token?: string | null,
+    nextTranslation?: Locale | null,
+  ) => Promise<SessionUser | null>;
+  applyAccountLocale: (
+    next: Locale | null | undefined,
+    nextTranslation?: Locale | null | undefined,
+  ) => void;
 };
 
 const I18nContext = createContext<I18nContextValue | null>(null);
@@ -45,6 +61,8 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
   const [persistedLocale, setPersistedLocale] = useState<Locale>(DEFAULT_LOCALE);
+  const [translationPreference, setTranslationPreference] = useState<Locale | null>(null);
+  const [persistedTranslationPreference, setPersistedTranslationPreference] = useState<Locale | null>(null);
   const [localeSource, setLocaleSource] = useState<ActiveLocaleSource>("default");
   const [entryLocale, setEntryLocale] = useState<Locale | null>(null);
   const userInteractedRef = useRef(false);
@@ -53,6 +71,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setLocale(next);
     setPersistedLocale(next);
     setLocaleSource(source);
+  }, []);
+
+  const commitTranslation = useCallback((next: Locale | null) => {
+    setTranslationPreference(next);
+    setPersistedTranslationPreference(next);
   }, []);
 
   useEffect(() => {
@@ -86,6 +109,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
       const session = loadSession();
       const savedLocal = loadSavedLocale();
+      const savedTranslation = loadSavedTranslationLocale();
 
       if (session?.user.locale) {
         commitLocale(session.user.locale, "account");
@@ -93,8 +117,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         commitLocale(savedLocal, "manual");
       }
 
-      if (session) {
+      if (session?.user.translationLocale !== undefined) {
+        commitTranslation(normalizeLocale(session.user.translationLocale));
+      } else if (savedTranslation) {
+        commitTranslation(savedTranslation);
+      }
 
+      if (session) {
         try {
           const res = await fetch(`${apiBase()}/auth/me`, {
             headers: { Authorization: `Bearer ${session.token}` },
@@ -109,6 +138,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
             saveLocalLocale(remoteLocale);
             commitLocale(remoteLocale, "account");
           }
+          if ("translationLocale" in body.user) {
+            const remoteTranslation = normalizeLocale(body.user.translationLocale);
+            saveLocalTranslationLocale(remoteTranslation);
+            commitTranslation(remoteTranslation);
+          }
         } catch {
           // Ignore background sync failures.
         }
@@ -120,34 +154,53 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [commitLocale]);
+  }, [commitLocale, commitTranslation]);
 
   const previewLocale = useCallback((next: Locale) => {
     userInteractedRef.current = true;
     setLocale(next);
   }, []);
 
+  const previewTranslationPreference = useCallback((next: Locale | null) => {
+    userInteractedRef.current = true;
+    setTranslationPreference(next);
+  }, []);
+
   const revertLocalePreview = useCallback(() => {
     setLocale(persistedLocale);
-  }, [persistedLocale]);
+    setTranslationPreference(persistedTranslationPreference);
+  }, [persistedLocale, persistedTranslationPreference]);
 
   const applyAccountLocale = useCallback(
-    (next: Locale | null | undefined) => {
+    (next: Locale | null | undefined, nextTranslation?: Locale | null | undefined) => {
       const normalized = normalizeLocale(next);
-      if (!normalized) return;
-      userInteractedRef.current = true;
-      saveLocalLocale(normalized);
-      commitLocale(normalized, "account");
+      if (normalized) {
+        userInteractedRef.current = true;
+        saveLocalLocale(normalized);
+        commitLocale(normalized, "account");
+      }
+      if (nextTranslation !== undefined) {
+        const normalizedTranslation = normalizeLocale(nextTranslation);
+        userInteractedRef.current = true;
+        saveLocalTranslationLocale(normalizedTranslation);
+        commitTranslation(normalizedTranslation);
+      }
     },
-    [commitLocale],
+    [commitLocale, commitTranslation],
   );
 
   const saveLocale = useCallback(
-    async (next: Locale, token?: string | null): Promise<SessionUser | null> => {
+    async (
+      next: Locale,
+      token?: string | null,
+      nextTranslation: Locale | null = persistedTranslationPreference,
+    ): Promise<SessionUser | null> => {
       userInteractedRef.current = true;
       if (!token) {
         saveLocalLocale(next);
+        saveLocalTranslationLocale(nextTranslation);
         commitLocale(next, "manual");
+        commitTranslation(nextTranslation);
         return null;
       }
 
@@ -159,7 +212,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ locale: next }),
+          body: JSON.stringify({ locale: next, translationLocale: nextTranslation }),
         });
       } catch {
         throw new LocalizedError("account.errors.unreachable");
@@ -181,10 +234,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         updateSessionUser(payload.user);
       }
       saveLocalLocale(next);
+      saveLocalTranslationLocale(nextTranslation);
       commitLocale(next, "account");
+      commitTranslation(nextTranslation);
       return payload.user ?? null;
     },
-    [commitLocale],
+    [commitLocale, commitTranslation, persistedTranslationPreference],
   );
 
   const t = useCallback(
@@ -197,15 +252,21 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [locale],
   );
 
+  const translationLocale = translationPreference ?? locale;
+
   const value = useMemo<I18nContextValue>(
     () => ({
       locale,
       persistedLocale,
+      translationLocale,
+      translationPreference,
+      persistedTranslationPreference,
       localeSource,
       entryLocale,
       t,
       formatError,
       previewLocale,
+      previewTranslationPreference,
       revertLocalePreview,
       saveLocale,
       applyAccountLocale,
@@ -213,11 +274,15 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [
       locale,
       persistedLocale,
+      translationLocale,
+      translationPreference,
+      persistedTranslationPreference,
       localeSource,
       entryLocale,
       t,
       formatError,
       previewLocale,
+      previewTranslationPreference,
       revertLocalePreview,
       saveLocale,
       applyAccountLocale,

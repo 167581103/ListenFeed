@@ -48,6 +48,7 @@ export const ja: MessageCatalog = {
   "listening.replayFull": "最初から再生",
   "listening.nextSentence": "次の文",
   "listening.replay": "もう一度",
+  "listening.revealTranslation": "タップして訳を表示",
 
   "account.closeLabel": "アカウントと設定を閉じる",
   "account.sheetLabel": "アカウントと設定",
@@ -74,6 +75,10 @@ export const ja: MessageCatalog = {
 
   "account.language.title": "言語",
   "account.language.groupLabel": "表示言語",
+  "account.language.interfaceTitle": "表示言語",
+  "account.language.translationTitle": "翻訳言語",
+  "account.language.translationGroupLabel": "翻訳言語",
+  "account.language.followInterface": "表示言語に合わせる",
   "account.language.hintDefault": "既定の言語は英語です。简体中文と日本語は選択肢です。",
   "account.language.hintEntry": "既定の言語は英語です。入口の地域は{language}に対応します。下から選べます。",
   "account.language.hintSaved": "既定の言語は英語です。简体中文と日本語は選択肢です。現在の選択はこのブラウザに保存されています。",

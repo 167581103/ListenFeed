@@ -34,11 +34,14 @@ export function AccountSheet({
   const {
     locale,
     persistedLocale,
+    translationPreference,
+    persistedTranslationPreference,
     localeSource,
     entryLocale,
     t,
     formatError,
     previewLocale,
+    previewTranslationPreference,
     revertLocalePreview,
     saveLocale,
     applyAccountLocale,
@@ -59,6 +62,9 @@ export function AccountSheet({
   const [freshToken, setFreshToken] = useState<string | null>(null);
 
   const [draftLocale, setDraftLocale] = useState<Locale>(persistedLocale);
+  const [draftTranslationLocale, setDraftTranslationLocale] = useState<Locale | null>(
+    persistedTranslationPreference,
+  );
   const [localeBusy, setLocaleBusy] = useState(false);
   const [localeSaved, setLocaleSaved] = useState(false);
   const [localeError, setLocaleError] = useState<unknown>(null);
@@ -72,6 +78,7 @@ export function AccountSheet({
       setToken(session?.token ?? null);
       setError(null);
       setDraftLocale(persistedLocale);
+      setDraftTranslationLocale(persistedTranslationPreference);
       setLocaleSaved(false);
       setLocaleError(null);
       if (!tokenNameEdited) {
@@ -81,10 +88,17 @@ export function AccountSheet({
   }
 
   useEffect(() => {
-    if (!open && locale !== persistedLocale) {
+    if (!open && (locale !== persistedLocale || translationPreference !== persistedTranslationPreference)) {
       revertLocalePreview();
     }
-  }, [open, locale, persistedLocale, revertLocalePreview]);
+  }, [
+    open,
+    locale,
+    persistedLocale,
+    translationPreference,
+    persistedTranslationPreference,
+    revertLocalePreview,
+  ]);
 
   useEffect(() => {
     if (!open || !token || !apiBase()) return;
@@ -103,6 +117,7 @@ export function AccountSheet({
   const handleClose = () => {
     revertLocalePreview();
     setDraftLocale(persistedLocale);
+    setDraftTranslationLocale(persistedTranslationPreference);
     setLocaleError(null);
     onClose();
   };
@@ -117,12 +132,19 @@ export function AccountSheet({
     }
   };
 
+  const handleSelectTranslationLocale = (next: Locale | null) => {
+    setDraftTranslationLocale(next);
+    setLocaleSaved(false);
+    setLocaleError(null);
+    previewTranslationPreference(next);
+  };
+
   const handleSaveLocale = async () => {
     setLocaleBusy(true);
     setLocaleError(null);
     setLocaleSaved(false);
     try {
-      const updatedUser = await saveLocale(draftLocale, token);
+      const updatedUser = await saveLocale(draftLocale, token, draftTranslationLocale);
       if (updatedUser) setUser(updatedUser);
       setLocaleSaved(true);
     } catch (err) {
@@ -140,16 +162,17 @@ export function AccountSheet({
       const body = await postJson<{ token: string; user: SessionUser }>(path, {
         email,
         password,
-        ...(mode === "register" ? { displayName, locale } : {}),
+        ...(mode === "register" ? { displayName, locale, translationLocale: translationPreference } : {}),
       });
       if (!body.token || !body.user) throw new LocalizedError("account.errors.noSession");
       saveSession(body.token, body.user);
       setUser(body.user);
       setToken(body.token);
       setPassword("");
-      if (body.user.locale) {
-        applyAccountLocale(body.user.locale);
-        setDraftLocale(body.user.locale);
+      if (body.user.locale || body.user.translationLocale !== undefined) {
+        applyAccountLocale(body.user.locale, body.user.translationLocale);
+        if (body.user.locale) setDraftLocale(body.user.locale);
+        setDraftTranslationLocale(body.user.translationLocale ?? null);
       }
     } catch (err) {
       setError(err);
@@ -200,7 +223,8 @@ export function AccountSheet({
         ? t("account.language.hintEntry", { language: LOCALE_LABELS[entryLocale] })
         : t("account.language.hintDefault");
 
-  const localeDirty = draftLocale !== persistedLocale;
+  const localeDirty =
+    draftLocale !== persistedLocale || draftTranslationLocale !== persistedTranslationPreference;
 
   return (
     <div className={`account-layer${open ? " open" : ""}`} aria-hidden={!open}>
@@ -216,6 +240,7 @@ export function AccountSheet({
         <section className="language-block">
           <p className="account-name">{t("account.language.title")}</p>
           <p className="account-hint">{languageHint}</p>
+          <p className="language-sublabel">{t("account.language.interfaceTitle")}</p>
           <div className="language-options" role="group" aria-label={t("account.language.groupLabel")}>
             {SUPPORTED_LOCALES.map((option) => (
               <button
@@ -223,6 +248,26 @@ export function AccountSheet({
                 type="button"
                 aria-pressed={draftLocale === option}
                 onClick={() => handleSelectLocale(option)}
+              >
+                {LOCALE_LABELS[option]}
+              </button>
+            ))}
+          </div>
+          <p className="language-sublabel">{t("account.language.translationTitle")}</p>
+          <div className="language-options" role="group" aria-label={t("account.language.translationGroupLabel")}>
+            <button
+              type="button"
+              aria-pressed={draftTranslationLocale === null}
+              onClick={() => handleSelectTranslationLocale(null)}
+            >
+              {t("account.language.followInterface")}
+            </button>
+            {SUPPORTED_LOCALES.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={draftTranslationLocale === option}
+                onClick={() => handleSelectTranslationLocale(option)}
               >
                 {LOCALE_LABELS[option]}
               </button>

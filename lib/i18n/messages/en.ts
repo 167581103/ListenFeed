@@ -48,6 +48,7 @@ export const en: MessageCatalog = {
   "listening.replayFull": "Replay full audio",
   "listening.nextSentence": "Next",
   "listening.replay": "Replay",
+  "listening.revealTranslation": "Tap to reveal translation",
 
   "account.closeLabel": "Close account and settings",
   "account.sheetLabel": "Account & Settings",
@@ -74,6 +75,10 @@ export const en: MessageCatalog = {
 
   "account.language.title": "Language",
   "account.language.groupLabel": "Interface language",
+  "account.language.interfaceTitle": "Interface language",
+  "account.language.translationTitle": "Translation language",
+  "account.language.translationGroupLabel": "Translation language",
+  "account.language.followInterface": "Follow interface",
   "account.language.hintDefault": "English is the default language. 简体中文 and 日本語 are optional.",
   "account.language.hintEntry": "English is the default language. The entry region maps to {language}. It can be selected below.",
   "account.language.hintSaved": "English is the default language. 简体中文 and 日本語 are optional. The current choice is stored in this browser.",

@@ -12,6 +12,7 @@ export type Actor = {
   displayName: string;
   role: "owner" | "member";
   locale: Locale | null;
+  translationLocale: Locale | null;
   kind: "session" | "mcp";
   scopes: string[];
   tokenId?: string;
@@ -37,6 +38,7 @@ export async function register(sql: Sql, input: unknown) {
   const password = cleanPassword(body.password);
   const displayName = cleanName(body.displayName);
   const locale = cleanOptionalLocale(body.locale);
+  const translationLocale = cleanOptionalLocale(body.translationLocale);
   const passwordHash = await hashPassword(password);
   const existing = await one(sql, "SELECT id FROM users WHERE email = $1", [email]);
   if (existing) throw new ApiError(409, "EMAIL_TAKEN", "This email is already registered", { messageKey: "auth.errors.emailTaken" });
@@ -44,10 +46,10 @@ export async function register(sql: Sql, input: unknown) {
   const role = Number(count?.count ?? 0) === 0 ? "owner" : "member";
   const user = await one(
     sql,
-    `INSERT INTO users (email, display_name, password_hash, role, locale)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, email, display_name, role, locale`,
-    [email, displayName, passwordHash, role, locale],
+    `INSERT INTO users (email, display_name, password_hash, role, locale, translation_locale)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, email, display_name, role, locale, translation_locale`,
+    [email, displayName, passwordHash, role, locale, translationLocale],
   );
   if (!user) throw new ApiError(500, "INTERNAL", "Could not create the account");
   const token = await issueSession(sql, String(user.id));
@@ -58,7 +60,11 @@ export async function login(sql: Sql, input: unknown) {
   const body = asObject(input);
   const email = cleanEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";
-  const user = await one(sql, "SELECT id, email, display_name, role, locale, password_hash FROM users WHERE email = $1", [email]);
+  const user = await one(
+    sql,
+    "SELECT id, email, display_name, role, locale, translation_locale, password_hash FROM users WHERE email = $1",
+    [email],
+  );
   const hash = typeof user?.password_hash === "string" ? user.password_hash : "pbkdf2$1$aaaa$aaaa";
   const matches = await verifyPassword(password, hash);
   if (!user || typeof user.password_hash !== "string" || !matches) {
@@ -71,13 +77,23 @@ export async function login(sql: Sql, input: unknown) {
 export async function updateUserPreferences(sql: Sql, userId: string, input: unknown) {
   const body = asObject(input);
   const locale = cleanRequiredLocale(body.locale);
-  const updated = await one(
-    sql,
-    `UPDATE users SET locale = $1
-      WHERE id = $2
-      RETURNING id, email, display_name, role, locale`,
-    [locale, userId],
-  );
+  const hasTranslation = "translationLocale" in body;
+  const translationLocale = hasTranslation ? cleanOptionalLocale(body.translationLocale) : undefined;
+  const updated = hasTranslation
+    ? await one(
+        sql,
+        `UPDATE users SET locale = $1, translation_locale = $2
+          WHERE id = $3
+          RETURNING id, email, display_name, role, locale, translation_locale`,
+        [locale, translationLocale ?? null, userId],
+      )
+    : await one(
+        sql,
+        `UPDATE users SET locale = $1
+          WHERE id = $2
+          RETURNING id, email, display_name, role, locale, translation_locale`,
+        [locale, userId],
+      );
   if (!updated) throw new ApiError(404, "NOT_FOUND", "Account not found");
   return { user: publicUser(updated) };
 }
@@ -156,7 +172,7 @@ export async function revokeToken(sql: Sql, userId: string, tokenId: string): Pr
 async function sessionActor(sql: Sql, token: string): Promise<Actor> {
   const row = await one(
     sql,
-    `SELECT u.id, u.email, u.display_name, u.role, u.locale
+    `SELECT u.id, u.email, u.display_name, u.role, u.locale, u.translation_locale
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
@@ -169,6 +185,7 @@ async function sessionActor(sql: Sql, token: string): Promise<Actor> {
     displayName: String(row.display_name),
     role: row.role === "owner" ? "owner" : "member",
     locale: normalizeLocale(row.locale),
+    translationLocale: normalizeLocale(row.translation_locale),
     kind: "session",
     scopes: ["private:read"],
   };
@@ -177,7 +194,7 @@ async function sessionActor(sql: Sql, token: string): Promise<Actor> {
 async function mcpActor(sql: Sql, token: string): Promise<Actor> {
   const row = await one(
     sql,
-    `SELECT t.id AS token_id, t.scopes, u.id, u.email, u.display_name, u.role, u.locale
+    `SELECT t.id AS token_id, t.scopes, u.id, u.email, u.display_name, u.role, u.locale, u.translation_locale
        FROM api_tokens t
        JOIN users u ON u.id = t.user_id
       WHERE t.token_hash = $1 AND t.revoked_at IS NULL
@@ -192,6 +209,7 @@ async function mcpActor(sql: Sql, token: string): Promise<Actor> {
     displayName: String(row.display_name),
     role: row.role === "owner" ? "owner" : "member",
     locale: normalizeLocale(row.locale),
+    translationLocale: normalizeLocale(row.translation_locale),
     kind: "mcp",
     scopes: asScopes(row.scopes),
     tokenId: String(row.token_id),
@@ -222,6 +240,7 @@ function publicUser(row: Record<string, unknown>) {
     displayName: String(row.display_name),
     role: row.role === "owner" ? "owner" : "member",
     locale: normalizeLocale(row.locale),
+    translationLocale: normalizeLocale(row.translation_locale),
   };
 }
 

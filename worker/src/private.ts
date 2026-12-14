@@ -21,7 +21,16 @@ export async function handleAuth(request: Request, env: Env, origin: string | nu
   const actor = await actorFromRequest(sql, request, "session");
   if (request.method === "GET" && url.pathname === "/auth/me") {
     return json(
-      { user: { id: actor.id, email: actor.email, displayName: actor.displayName, role: actor.role, locale: actor.locale } },
+      {
+        user: {
+          id: actor.id,
+          email: actor.email,
+          displayName: actor.displayName,
+          role: actor.role,
+          locale: actor.locale,
+          translationLocale: actor.translationLocale,
+        },
+      },
       origin,
     );
   }

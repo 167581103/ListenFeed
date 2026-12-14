@@ -76,7 +76,7 @@ CDN 模板  choice/1.json  ──┐
 
 `single_choice` 另有 `options`（2 到 6 项，`id` 不重复，`label` 为 `LocalizedText`）和 `answerId`。`cloze` 另有 `segments`：`{ type: "text", value }` 或 `{ type: "blank", id, answer, choices }`。空位 1 到 5 个，`choices` 为 2 到 6 个且包含 `answer`。
 
-多语解析：`LocalizedText` 为纯字符串或 `{ en, "zh-CN", ja }` 对象，`LocalizedTerms` 为字符串数组或 `{ en, "zh-CN", ja }` 对象。前端与精听页按「当前界面语言 → `en` → 首个可用值」解析。目标语音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的文本与候选词）保持纯字符串。
+多语解析：`LocalizedText` 为纯字符串或 `{ en, "zh-CN", ja }` 对象，`LocalizedTerms` 为字符串数组或 `{ en, "zh-CN", ja }` 对象。界面文案、频道名、卡片标题/导语/题干/选项按界面语言解析；译文、术语解释和学习笔记按账号页设置的译文语言解析（默认跟随界面语言），按「目标语言 → `en` → 首个可用值」回退。目标语音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的文本与候选词）保持纯字符串。精听页展开原文后，译文默认以矩形遮蔽，点击后按句显示。
 
 `revealMode`：
 

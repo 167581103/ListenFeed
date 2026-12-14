@@ -6,6 +6,7 @@ export type SessionUser = {
   displayName: string;
   role: "owner" | "member";
   locale?: Locale | null;
+  translationLocale?: Locale | null;
 };
 
 const TOKEN_KEY = "listenfeed.session";
@@ -23,6 +24,7 @@ export function loadSession(): { token: string; user: SessionUser } | null {
       user: {
         ...user,
         locale: normalizeLocale(user.locale),
+        translationLocale: normalizeLocale(user.translationLocale),
       },
     };
   } catch {
@@ -32,7 +34,14 @@ export function loadSession(): { token: string; user: SessionUser } | null {
 
 export function saveSession(token: string, user: SessionUser): void {
   localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(USER_KEY, JSON.stringify({ ...user, locale: normalizeLocale(user.locale) }));
+  localStorage.setItem(
+    USER_KEY,
+    JSON.stringify({
+      ...user,
+      locale: normalizeLocale(user.locale),
+      translationLocale: normalizeLocale(user.translationLocale),
+    }),
+  );
 }
 
 export function updateSessionUser(user: SessionUser): void {

@@ -46,6 +46,7 @@ export const zhCN = {
   "listening.replayFull": "完整回听",
   "listening.nextSentence": "下一句",
   "listening.replay": "重播",
+  "listening.revealTranslation": "点击显示译文",
 
   "account.closeLabel": "关闭账号与设置",
   "account.sheetLabel": "账号与设置",
@@ -72,6 +73,10 @@ export const zhCN = {
 
   "account.language.title": "语言",
   "account.language.groupLabel": "界面语言",
+  "account.language.interfaceTitle": "界面语言",
+  "account.language.translationTitle": "译文语言",
+  "account.language.translationGroupLabel": "译文语言",
+  "account.language.followInterface": "跟随界面",
   "account.language.hintDefault": "默认语言是英语。简体中文和日本語是可选项。",
   "account.language.hintEntry": "默认语言是英语。入口地区对应{language}，可以在下面选择。",
   "account.language.hintSaved": "默认语言是英语。简体中文和日本語是可选项。当前选择记在这台浏览器上。",
