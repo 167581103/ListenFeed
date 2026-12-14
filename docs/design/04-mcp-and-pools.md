@@ -120,19 +120,23 @@ MCP 协议见 [docs/mcp.md](../mcp.md)。
   "version": 1,
   "visibility": "private",
   "tags": ["daily-jp-news", "n5"],
-  "templateId": "read",
+  "templateId": "composite",
   "templateVersion": 1,
   "data": {
     "title": "10月19日新闻",
-    "blocks": [
-      {
-        "speaker": "アナウンサー",
-        "text": "今日のニュースです。",
-        "translation": "今天的新闻。",
-        "terms": []
-      }
-    ],
-    "notes": "可选学习笔记"
+    "presentation": {
+      "kind": "article",
+      "blocks": [
+        {
+          "speaker": "アナウンサー",
+          "text": "今日のニュースです。",
+          "translation": "今天的新闻。",
+          "terms": []
+        }
+      ],
+      "notes": "可选学习笔记"
+    },
+    "tasks": []
   },
   "durationMs": 50000,
   "audio": {
@@ -163,7 +167,7 @@ MCP 协议见 [docs/mcp.md](../mcp.md)。
 
 兼容规则：
 - 若快照条目已有 `templateId` + `data`，前端直接使用，不再通过 `toCardInstance` 投影；
-- 若为旧快照（无 `templateId`），仍由 `toCardInstance` 自动映射到 `choice@1` 或 `read@1`；
+- 若为旧快照（无 `templateId`），仍由 `toCardInstance` 自动映射到 `choice@1` 或无任务的 `composite@1`；
 - `audio.webm` 改为可选，只有 `audio.mp3` 也能正常播放（降低外部 Agent 上传门槛）。
 
 ---

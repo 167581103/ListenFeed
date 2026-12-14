@@ -15,16 +15,13 @@ test("choice data requires a matching answer", () => {
   if (!result.ok) assert.ok(result.errors.some((error) => error.path === "data.answerId"));
 });
 
-test("read data normalizes missing terms", () => {
+test("removed read template is rejected", () => {
   const result = validateTemplateData("read", 1, {
     title: "News",
     blocks: [{ text: "今日のニュースです。", translation: "今天的新闻。" }],
   });
-  assert.equal(result.ok, true);
-  if (result.ok) {
-    const blocks = result.data.blocks as { terms: string[] }[];
-    assert.deepEqual(blocks[0].terms, []);
-  }
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.ok(result.errors.some((error) => error.path === "template"));
 });
 
 function choiceTask(id: string, extra: Record<string, unknown> = {}) {
@@ -228,7 +225,7 @@ test("catalog examples match their schemas", () => {
   assert.equal(catalog.i18n.defaultLocale, "en");
   assert.deepEqual(
     catalog.templates.map((entry) => entry.templateId),
-    ["choice", "read", "composite"],
+    ["choice", "composite"],
   );
   for (const entry of catalog.templates) {
     const result = validateTemplateData(entry.templateId, entry.version, entry.example);

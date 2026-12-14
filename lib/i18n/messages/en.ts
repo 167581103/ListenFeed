@@ -12,6 +12,13 @@ export const en: MessageCatalog = {
 
   "surface.account": "Account",
   "surface.playAudio": "Play audio",
+  "surface.pauseAudio": "Pause audio",
+  "surface.playbackRate": "Playback speed: {rate}",
+  "surface.prevSentence": "Previous sentence",
+  "surface.nextSentence": "Next sentence",
+  "surface.seekAudio": "Scrub audio progress",
+  "surface.showTranscript": "Switch to transcript",
+  "surface.hideTranscript": "Exit transcript",
   "surface.replaySentence": "Replay current sentence",
   "surface.replayAudio": "Replay audio",
 

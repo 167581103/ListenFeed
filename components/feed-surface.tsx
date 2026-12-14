@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { adjacentSentenceIndex, segmentIndexAtTime } from "@/lib/audio-player";
 import { toCardInstance } from "@/lib/card-instance";
 import type { PublishedItem } from "@/lib/feed-types";
 import { createListeningSegments } from "@/lib/listening-segments";
 import type { FeedAudioController } from "@/lib/use-feed-audio";
+import { AudioPlayer } from "./audio-player";
 import { CardStage } from "./card-stage";
 import { useI18n } from "./i18n-provider";
 import { ListeningSheet } from "./listening-sheet";
+import type { TranscriptStageState } from "./templates/composite/composite-template";
 
 export function FeedSurface({
   item,
@@ -37,7 +40,25 @@ export function FeedSurface({
   const indexRef = useRef(0);
   const [index, setIndex] = useState(0);
   const [understood, setUnderstood] = useState<number[]>([]);
+  const [listeningCompleted, setListeningCompleted] = useState(false);
   const [revealedTranslations, setRevealedTranslations] = useState<number[]>([]);
+  const [transcriptViewOpen, setTranscriptViewOpen] = useState(false);
+  const hasInitialTranscript = segments.length > 0 || Boolean(item.notes);
+  const [stageState, setStageState] = useState<TranscriptStageState>(() => ({
+    canToggleView: hasInitialTranscript,
+    transcriptViewOpen: false,
+    unlocked: false,
+  }));
+
+  const handleStageStateChange = useCallback((next: TranscriptStageState) => {
+    setStageState((prev) =>
+      prev.canToggleView === next.canToggleView &&
+      prev.transcriptViewOpen === next.transcriptViewOpen &&
+      prev.unlocked === next.unlocked
+        ? prev
+        : next,
+    );
+  }, []);
 
   const playSegment = (nextIndex: number) => {
     const segment = segments[nextIndex];
@@ -54,9 +75,9 @@ export function FeedSurface({
     audio.playFull();
   };
 
-  const resumePlayback = () => {
-    if (listeningOpen) {
-      replaySentence();
+  const togglePlayback = () => {
+    if (isActive && audio.playing) {
+      audio.pause();
       return;
     }
     audio.resume();
@@ -68,7 +89,7 @@ export function FeedSurface({
   };
 
   const leaveListening = () => {
-    audio.resume();
+    audio.resume({ clearSegment: true });
   };
 
   const apiRef = useRef<{ enter: () => void; leave: () => void }>({
@@ -92,8 +113,9 @@ export function FeedSurface({
   }, [isActive, onListeningApi]);
 
   const showSentence = (nextIndex: number) => {
-    setIndex(nextIndex);
-    playSegment(nextIndex);
+    const clamped = clampSentenceIndex(nextIndex, segments.length);
+    setIndex(clamped);
+    playSegment(clamped);
   };
 
   const playSentence = (sentenceIndex: number) => {
@@ -111,21 +133,52 @@ export function FeedSurface({
   const onPrimary = () => {
     if (understood.includes(index)) {
       if (index >= segments.length - 1) {
+        if (segments.length > 0) setListeningCompleted(true);
         replayFull();
         return;
       }
       showSentence(index + 1);
       return;
     }
-    setUnderstood((current) => (current.includes(index) ? current : [...current, index]));
+    setUnderstood((current) => {
+      const next = current.includes(index) ? current : [...current, index];
+      if (segments.length > 0 && next.length >= segments.length) {
+        setListeningCompleted(true);
+      }
+      return next;
+    });
   };
+
+  const handleStepSentence = (direction: -1 | 1) => {
+    if (segments.length === 0) return;
+    const current = segmentIndexAtTime(segments, isActive ? audio.currentTimeMs : 0);
+    const target = adjacentSentenceIndex(segments, current, direction);
+    if (target < 0) return;
+    if (direction === 1 && target === current) return;
+    const segment = segments[target];
+    if (!segment) return;
+    audio.seek(segment.startMs, { segmentEndMs: null, autoplay: true });
+  };
+
+  const handleSeek = (timeMs: number) => {
+    audio.seek(timeMs, { segmentEndMs: null, autoplay: true });
+  };
+
+  const handleToggleTranscript = () => {
+    if (!stageState.canToggleView) return;
+    setTranscriptViewOpen((open) => !open);
+  };
+
+  const handleResetListening = useCallback(() => {
+    setUnderstood([]);
+    setListeningCompleted(false);
+  }, []);
 
   const revealed = understood.includes(index);
   const translationRevealed = revealedTranslations.includes(index);
   const segment = segments[index] ?? null;
   const progress = isActive ? audio.progress : 0;
-  const showBuffering = isActive && audio.buffering;
-  const showPlayBlocked = isActive && audio.playBlocked;
+  const transcriptUnlocked = stageState.unlocked || listeningCompleted;
 
   return (
     <article className="surface">
@@ -141,6 +194,11 @@ export function FeedSurface({
           <CardStage
             card={card}
             progress={progress}
+            transcriptViewOpen={transcriptViewOpen}
+            externalUnlocked={listeningCompleted}
+            onTranscriptViewChange={setTranscriptViewOpen}
+            onTranscriptStateChange={handleStageStateChange}
+            onResetListening={handleResetListening}
             onJumpToSentence={jumpToSentence}
             onPlaySentence={playSentence}
             onReplayFull={replayFull}
@@ -171,34 +229,24 @@ export function FeedSurface({
         )}
       </div>
 
-      <div className="surface-player">
-        <div className={`track${showBuffering ? " buffering" : ""}`} aria-hidden="true">
-          <span style={{ width: `${progress * 100}%` }} />
+      {!listeningOpen && (
+        <div className="surface-player">
+          <AudioPlayer
+            segments={segments}
+            fallbackDurationMs={item.durationMs}
+            isActive={isActive}
+            transcriptViewOpen={stageState.canToggleView && transcriptViewOpen}
+            canToggleTranscript={stageState.canToggleView}
+            transcriptUnlocked={transcriptUnlocked}
+            audio={audio}
+            onTogglePlay={togglePlayback}
+            onPrevSentence={() => handleStepSentence(-1)}
+            onNextSentence={() => handleStepSentence(1)}
+            onSeek={handleSeek}
+            onToggleTranscript={handleToggleTranscript}
+          />
         </div>
-        <button
-          type="button"
-          className={`replay${showPlayBlocked ? " blocked" : ""}`}
-          onClick={showPlayBlocked ? resumePlayback : listeningOpen ? replaySentence : replayFull}
-          aria-label={
-            showPlayBlocked
-              ? t("surface.playAudio")
-              : listeningOpen
-                ? t("surface.replaySentence")
-                : t("surface.replayAudio")
-          }
-        >
-          {showPlayBlocked ? (
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M8 5v14l11-7z" />
-            </svg>
-          ) : (
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 4v6h6" />
-              <path d="M5.3 15a8 8 0 1 0 .7-7.6L4 10" />
-            </svg>
-          )}
-        </button>
-      </div>
+      )}
     </article>
   );
 }

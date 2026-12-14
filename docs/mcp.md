@@ -355,5 +355,5 @@ upsert_card ── status = published ──► 快照 latest.json
 
 | uri | 正文 |
 | --- | --- |
-| `listenfeed://templates` | 多语规范 `i18n`，以及 `choice@1`、`read@1`、`composite@1` 的字段和示例 |
+| `listenfeed://templates` | 多语规范 `i18n`，以及 `choice@1`、`composite@1` 的字段和示例 |
 | `listenfeed://pools` | 与 `list_pools` 不传 `visibility` 时相同 |

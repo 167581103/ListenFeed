@@ -44,18 +44,22 @@ test("composite cards keep title, presentation notes, and data", () => {
   assert.equal(item.transcript[0].line, "line");
 });
 
-test("read notes still come from the top-level card field", () => {
+test("task-free composite notes come from presentation.notes", () => {
   const item = toPublishableItem(
     row({
-      template_id: "read",
+      template_id: "composite",
       learning_mode: "sentence-listening",
       question: "stored question",
-      card_data: { title: "News", notes: "from data", blocks: [] },
+      card_data: {
+        title: "News",
+        presentation: { kind: "article", notes: "from presentation", blocks: [] },
+        tasks: [],
+      },
       explanation: "from column",
     }),
   );
   assert.equal(item.question, "News");
-  assert.equal(item.notes, "from data");
+  assert.equal(item.notes, "from presentation");
 });
 
 test("composite cards preserve localized notes and transcript i18n while falling back to en for question", () => {

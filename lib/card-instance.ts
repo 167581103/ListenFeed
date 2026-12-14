@@ -1,12 +1,12 @@
 import type { PublishedItem, TranscriptLine } from "./feed-types";
-import { DEFAULT_LOCALE, resolveLocalizedTerms, resolveLocalizedText } from "./i18n";
-import { isTemplateId } from "./template-schemas";
+import { DEFAULT_LOCALE, resolveLocalizedText } from "./i18n";
+import { isTemplateId, type PresentationKind } from "./template-schemas";
 
 /**
  * What one feed slide hands to a card template.
  * The shell owns playback. The template only receives this data bag.
- * Future snapshots can carry template_id and data directly; until then
- * published quiz and reading items are projected into the same shape.
+ * Published snapshots carry templateId and data directly; legacy snapshots
+ * without a supported templateId are projected into choice@1 or composite@1.
  */
 export type CardInstance = {
   feedId: string;
@@ -17,13 +17,6 @@ export type CardInstance = {
   audio: { mp3: string; webm?: string };
   transcript: TranscriptLine[];
   data: Record<string, unknown>;
-};
-
-type ReadBlock = {
-  speaker: string;
-  text: string;
-  translation?: string;
-  terms: string[];
 };
 
 export function toCardInstance(item: PublishedItem): CardInstance {
@@ -42,25 +35,29 @@ export function toCardInstance(item: PublishedItem): CardInstance {
       data: item.data,
     };
   }
+
+  const legacyRead = item.templateId === "read" && item.data != null;
   const reading =
+    legacyRead ||
     item.learningMode === "sentence-listening" ||
     (item.options.length === 0 && item.transcript.length > 0);
 
   if (reading) {
-    const blocks: ReadBlock[] = item.transcript.map((line) => ({
-      speaker: resolveLocalizedText(line.speaker, DEFAULT_LOCALE),
-      text: line.line,
-      translation: line.translation == null ? undefined : resolveLocalizedText(line.translation, DEFAULT_LOCALE),
-      terms: resolveLocalizedTerms(line.terms, DEFAULT_LOCALE),
-    }));
+    const blocks = legacyRead && Array.isArray(item.data?.blocks) ? item.data.blocks : [];
+    const title = legacyRead && item.data?.title != null ? item.data.title : item.question;
+    const notes = legacyRead && item.data?.notes != null ? item.data.notes : item.notes;
     return {
       ...base,
-      templateId: "read",
+      templateId: "composite",
       templateVersion: 1,
       data: {
-        title: item.question,
-        blocks,
-        notes: item.notes == null ? undefined : resolveLocalizedText(item.notes, DEFAULT_LOCALE),
+        title,
+        presentation: {
+          kind: inferPresentationKind(item, blocks),
+          blocks,
+          ...(notes != null ? { notes } : {}),
+        },
+        tasks: [],
       },
     };
   }
@@ -76,4 +73,19 @@ export function toCardInstance(item: PublishedItem): CardInstance {
       revealRatio: 0.68,
     },
   };
+}
+
+function inferPresentationKind(item: PublishedItem, blocks: unknown[]): PresentationKind {
+  if (item.features?.format === "dialogue") return "dialogue";
+  const speakers = new Set<string>();
+  for (const line of item.transcript) {
+    const name = resolveLocalizedText(line.speaker, DEFAULT_LOCALE).trim();
+    if (name) speakers.add(name);
+  }
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") continue;
+    const name = resolveLocalizedText((block as Record<string, unknown>).speaker, DEFAULT_LOCALE).trim();
+    if (name) speakers.add(name);
+  }
+  return speakers.size >= 2 ? "dialogue" : "article";
 }

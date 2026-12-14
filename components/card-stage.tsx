@@ -5,18 +5,27 @@ import { loadCardTemplate, type CardTemplate } from "@/lib/card-template";
 import type { CardInstance } from "@/lib/card-instance";
 import { useI18n } from "./i18n-provider";
 import { ChoiceTemplate } from "./templates/choice-template";
-import { CompositeTemplate } from "./templates/composite/composite-template";
-import { ReadTemplate } from "./templates/read-template";
+import { CompositeTemplate, type TranscriptStageState } from "./templates/composite/composite-template";
 
 export function CardStage({
   card,
   progress,
+  transcriptViewOpen,
+  externalUnlocked,
+  onTranscriptViewChange,
+  onTranscriptStateChange,
+  onResetListening,
   onJumpToSentence,
   onPlaySentence,
   onReplayFull,
 }: {
   card: CardInstance;
   progress: number;
+  transcriptViewOpen?: boolean;
+  externalUnlocked?: boolean;
+  onTranscriptViewChange?: (open: boolean) => void;
+  onTranscriptStateChange?: (state: TranscriptStageState) => void;
+  onResetListening?: () => void;
   onJumpToSentence?: (sentenceIndex: number) => void;
   onPlaySentence?: (sentenceIndex: number) => void;
   onReplayFull?: () => void;
@@ -52,10 +61,17 @@ export function CardStage({
   if (!template) return <p className="stage-status">{t("card.templateLoading")}</p>;
 
   if (template.renderer === "choice") {
-    return <ChoiceTemplate template={template} data={card.data} progress={progress} />;
-  }
-  if (template.renderer === "read") {
-    return <ReadTemplate template={template} data={card.data} />;
+    return (
+      <ChoiceTemplate
+        template={template}
+        data={card.data}
+        transcript={card.transcript}
+        progress={progress}
+        transcriptViewOpen={transcriptViewOpen}
+        externalUnlocked={externalUnlocked}
+        onTranscriptStateChange={onTranscriptStateChange}
+      />
+    );
   }
   if (template.renderer === "composite") {
     return (
@@ -66,6 +82,11 @@ export function CardStage({
         data={card.data}
         transcript={card.transcript}
         progress={progress}
+        transcriptViewOpen={transcriptViewOpen}
+        externalUnlocked={externalUnlocked}
+        onTranscriptViewChange={onTranscriptViewChange}
+        onTranscriptStateChange={onTranscriptStateChange}
+        onResetListening={onResetListening}
         onJumpToSentence={onJumpToSentence}
         onPlaySentence={onPlaySentence}
         onReplayFull={onReplayFull}

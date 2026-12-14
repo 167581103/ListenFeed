@@ -222,7 +222,7 @@ export function toolCatalog(): unknown[] {
           externalId: { type: "string" },
           visibility: { type: "string", enum: ["public", "private"] },
           tags: { type: "array", items: { type: "string" } },
-          templateId: { type: "string", enum: ["choice", "read", "composite"] },
+          templateId: { type: "string", enum: ["choice", "composite"] },
           templateVersion: { type: "integer", const: 1 },
           audioAssetId: { type: "string" },
           data: { type: "object" },

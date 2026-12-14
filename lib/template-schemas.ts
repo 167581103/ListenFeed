@@ -7,7 +7,7 @@ import {
   type LocalizedText,
 } from "./i18n";
 
-export const TEMPLATE_IDS = ["choice", "read", "composite"] as const;
+export const TEMPLATE_IDS = ["choice", "composite"] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 
 export const PRESENTATION_KINDS = ["brief", "article", "dialogue"] as const;
@@ -41,14 +41,13 @@ export function isTemplateId(value: string): value is TemplateId {
 
 export function validateTemplateData(templateId: string, version: number, data: unknown): SchemaResult {
   if (!isTemplateId(templateId) || version !== 1) {
-    return { ok: false, errors: [{ path: "template", message: "template must be choice@1, read@1, or composite@1" }] };
+    return { ok: false, errors: [{ path: "template", message: "template must be choice@1 or composite@1" }] };
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     return { ok: false, errors: [{ path: "data", message: "data must be an object" }] };
   }
   const record = data as Record<string, unknown>;
   if (templateId === "choice") return validateChoice(record);
-  if (templateId === "read") return validateRead(record);
   return validateComposite(record);
 }
 
@@ -117,28 +116,9 @@ export function templateCatalog(): unknown {
         },
       },
       {
-        templateId: "read",
-        version: 1,
-        description: "阅读。把逐句文本、翻译和术语铺在可交互区里。",
-        data: {
-          type: "object",
-          required: ["title", "blocks"],
-          properties: {
-            title: { type: "string" },
-            blocks: { type: "array" },
-            notes: { type: "string" },
-          },
-        },
-        example: {
-          title: "10月19日新闻",
-          blocks: [{ speaker: "アナウンサー", text: "今日のニュースです。", translation: "今天的新闻。", terms: [] }],
-          notes: "可选学习笔记",
-        },
-      },
-      {
         templateId: "composite",
         version: 1,
-        description: "复合卡片。默认展示顺序任务，顶部可切换到原译文视图（复用 transcript；未答完时以矩形遮蔽，点击后确认展开，答完自动展开）。面向学习者的文案支持多语对象（en / zh-CN / ja）。",
+        description: "复合卡片（同时覆盖纯听阅读与听力练习）。主卡默认展示标题、导语和可选顺序任务；右下角阅读按钮可切换到原译文视图（复用 transcript 或 presentation.blocks；未解锁时以矩形遮蔽，点击确认、精听完所有句子或答完所有任务后解锁）。面向学习者的文案支持多语对象（en / zh-CN / ja）。",
         data: {
           type: "object",
           required: ["title", "presentation"],
@@ -279,45 +259,6 @@ function validateChoice(data: Record<string, unknown>): SchemaResult {
     ok: true,
     data: { title, options: normalized, answerId: data.answerId, revealRatio },
   };
-}
-
-function validateRead(data: Record<string, unknown>): SchemaResult {
-  const errors: FieldError[] = [];
-  const title = requiredString(data.title, "data.title", errors);
-  const blocksIn = Array.isArray(data.blocks) ? data.blocks : null;
-  if (!blocksIn || blocksIn.length === 0) errors.push({ path: "data.blocks", message: "at least one block is required" });
-  const blocks: { speaker?: string; text: string; translation?: string; terms: string[] }[] = [];
-  for (const [index, block] of (blocksIn ?? []).entries()) {
-    if (!block || typeof block !== "object") {
-      errors.push({ path: `data.blocks.${index}`, message: "block must be an object" });
-      continue;
-    }
-    const row = block as Record<string, unknown>;
-    if (typeof row.text !== "string" || row.text === "") {
-      errors.push({ path: `data.blocks.${index}.text`, message: "text must be a non-empty string" });
-      continue;
-    }
-    let speaker: string | undefined;
-    if (row.speaker != null) {
-      if (typeof row.speaker !== "string") errors.push({ path: `data.blocks.${index}.speaker`, message: "speaker must be a string" });
-      else speaker = row.speaker;
-    }
-    let translation: string | undefined;
-    if (row.translation != null) {
-      if (typeof row.translation !== "string") {
-        errors.push({ path: `data.blocks.${index}.translation`, message: "translation must be a string" });
-      } else translation = row.translation;
-    }
-    const terms = normalizeTerms(row.terms, `data.blocks.${index}.terms`, errors);
-    if (terms) blocks.push({ speaker, text: row.text, translation, terms });
-  }
-  let notes: string | undefined;
-  if (data.notes != null) {
-    if (typeof data.notes !== "string") errors.push({ path: "data.notes", message: "notes must be a string" });
-    else notes = data.notes;
-  }
-  if (errors.length > 0 || title == null) return { ok: false, errors };
-  return { ok: true, data: { title, blocks, notes } };
 }
 
 function validateComposite(data: Record<string, unknown>): SchemaResult {
@@ -708,13 +649,4 @@ function requiredString(value: unknown, path: string, errors: FieldError[]): str
     return null;
   }
   return value;
-}
-
-function normalizeTerms(value: unknown, path: string, errors: FieldError[]): string[] | null {
-  if (value == null) return [];
-  if (!Array.isArray(value) || value.some((term) => typeof term !== "string" || term === "")) {
-    errors.push({ path, message: "terms must be non-empty strings" });
-    return null;
-  }
-  return value as string[];
 }
