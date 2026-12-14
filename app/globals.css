@@ -544,6 +544,7 @@ body {
   }
 }
 
+.player-control,
 .replay {
   display: grid;
   width: 32px;
@@ -558,6 +559,7 @@ body {
   cursor: pointer;
 }
 
+.player-control.blocked,
 .replay.blocked {
   border-color: var(--ink);
   color: var(--ink);

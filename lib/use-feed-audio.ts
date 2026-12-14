@@ -7,11 +7,14 @@ const BUFFER_DELAY_MS = 150;
 
 export type FeedAudioController = {
   progress: number;
+  playing: boolean;
   buffering: boolean;
   playBlocked: boolean;
+  pausedAtSegmentEnd: boolean;
   playFull: () => void;
   playSegment: (startMs: number, endMs: number) => void;
-  resume: () => void;
+  pause: () => void;
+  resume: (options?: { clearSegment?: boolean }) => void;
 };
 
 /**
@@ -42,13 +45,16 @@ export function useFeedAudio({
   const segmentEndRef = useRef<number | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const pausedAtSegmentEndRef = useRef(false);
+  const userPausedRef = useRef(false);
   const playTokenRef = useRef(0);
   const bufferTimerRef = useRef<number | null>(null);
   const warmedUrlsRef = useRef<Set<string>>(new Set());
 
   const [progress, setProgress] = useState(0);
+  const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [playBlocked, setPlayBlocked] = useState(false);
+  const [pausedAtSegmentEnd, setPausedAtSegmentEnd] = useState(false);
 
   const cancelBufferTimer = useCallback(() => {
     if (bufferTimerRef.current !== null) {
@@ -73,17 +79,21 @@ export function useFeedAudio({
   const startPlayback = useCallback(
     (audio: HTMLAudioElement) => {
       const token = ++playTokenRef.current;
+      userPausedRef.current = false;
       pausedAtSegmentEndRef.current = false;
+      setPausedAtSegmentEnd(false);
       if (audio.readyState < 3) scheduleBuffering();
       void audio
         .play()
         .then(() => {
           if (playTokenRef.current !== token) return;
+          setPlaying(!audio.paused && !audio.ended);
           setPlayBlocked(false);
         })
         .catch(() => {
           if (playTokenRef.current !== token) return;
           clearBuffering();
+          setPlaying(false);
           setPlayBlocked(true);
         });
     },
@@ -127,18 +137,32 @@ export function useFeedAudio({
     [activeUrl, ensureLoaded, startPlayback],
   );
 
-  const resume = useCallback(() => {
+  const pause = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !activeUrl) return;
-    ensureLoaded(audio, activeUrl);
-    segmentEndRef.current = null;
-    pendingSeekRef.current = null;
-    if (audio.ended) {
-      audio.currentTime = 0;
-      setProgress(0);
-    }
-    startPlayback(audio);
-  }, [activeUrl, ensureLoaded, startPlayback]);
+    userPausedRef.current = true;
+    playTokenRef.current += 1;
+    clearBuffering();
+    setPlaying(false);
+    audio?.pause();
+  }, [clearBuffering]);
+
+  const resume = useCallback(
+    (options?: { clearSegment?: boolean }) => {
+      const audio = audioRef.current;
+      if (!audio || !activeUrl) return;
+      ensureLoaded(audio, activeUrl);
+      if (options?.clearSegment || pausedAtSegmentEndRef.current) {
+        segmentEndRef.current = null;
+      }
+      pendingSeekRef.current = null;
+      if (audio.ended) {
+        audio.currentTime = 0;
+        setProgress(0);
+      }
+      startPlayback(audio);
+    },
+    [activeUrl, ensureLoaded, startPlayback],
+  );
 
   // Switch track when the active slide changes.
   useEffect(() => {
@@ -154,10 +178,13 @@ export function useFeedAudio({
     segmentEndRef.current = null;
     pendingSeekRef.current = null;
     pausedAtSegmentEndRef.current = false;
+    userPausedRef.current = false;
     cancelBufferTimer();
     const frame = window.requestAnimationFrame(() => {
-      setProgress(0);
+      setProgress(audio.duration ? audio.currentTime / audio.duration : 0);
+      setPlaying(!audio.paused && !audio.ended);
       setBuffering(false);
+      setPausedAtSegmentEnd(false);
     });
     if (loadedUrlRef.current === activeUrl) {
       if (audio.readyState >= 1) audio.currentTime = 0;
@@ -168,7 +195,7 @@ export function useFeedAudio({
     return () => window.cancelAnimationFrame(frame);
   }, [activeKey, activeUrl, cancelBufferTimer, ensureLoaded, paused, startPlayback]);
 
-  // Pause while account drawer is open; resume when closed unless already finished.
+  // Pause while account drawer is open; resume when closed unless already finished or manually paused.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -184,6 +211,7 @@ export function useFeedAudio({
       audio.paused &&
       !audio.ended &&
       !pausedAtSegmentEndRef.current &&
+      !userPausedRef.current &&
       !playBlocked
     ) {
       startPlayback(audio);
@@ -225,21 +253,30 @@ export function useFeedAudio({
     onCanPlay: clearBuffering,
     onPlaying: () => {
       clearBuffering();
+      setPlaying(true);
       setPlayBlocked(false);
     },
-    onPause: clearBuffering,
-    onError: clearBuffering,
+    onPause: () => {
+      clearBuffering();
+      setPlaying(false);
+    },
+    onError: () => {
+      clearBuffering();
+      setPlaying(false);
+    },
     onTimeUpdate: (event) => {
       const audio = event.currentTarget;
       if (audio.duration) setProgress(audio.currentTime / audio.duration);
       const end = segmentEndRef.current;
       if (end != null && audio.currentTime >= end - SEGMENT_TOLERANCE_SEC) {
         pausedAtSegmentEndRef.current = true;
+        setPausedAtSegmentEnd(true);
         audio.pause();
       }
     },
     onEnded: () => {
       clearBuffering();
+      setPlaying(false);
       setProgress(1);
     },
   };
@@ -249,10 +286,13 @@ export function useFeedAudio({
     audioProps,
     controller: {
       progress,
+      playing: playing && !paused,
       buffering: buffering && !paused,
       playBlocked: playBlocked && !paused,
+      pausedAtSegmentEnd,
       playFull,
       playSegment,
+      pause,
       resume,
     },
   };

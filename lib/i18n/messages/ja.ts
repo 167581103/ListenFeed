@@ -12,6 +12,7 @@ export const ja: MessageCatalog = {
 
   "surface.account": "アカウント",
   "surface.playAudio": "音声を再生",
+  "surface.pauseAudio": "音声を一時停止",
   "surface.replaySentence": "現在の文を再生",
   "surface.replayAudio": "音声をもう一度再生",
 

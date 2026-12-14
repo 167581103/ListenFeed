@@ -56,10 +56,22 @@ export function FeedSurface({
 
   const resumePlayback = () => {
     if (listeningOpen) {
-      replaySentence();
+      if (audio.pausedAtSegmentEnd || audio.playBlocked) {
+        replaySentence();
+      } else {
+        audio.resume();
+      }
       return;
     }
     audio.resume();
+  };
+
+  const togglePlayback = () => {
+    if (isActive && audio.playing) {
+      audio.pause();
+      return;
+    }
+    resumePlayback();
   };
 
   const enterListening = () => {
@@ -68,7 +80,7 @@ export function FeedSurface({
   };
 
   const leaveListening = () => {
-    audio.resume();
+    audio.resume({ clearSegment: true });
   };
 
   const apiRef = useRef<{ enter: () => void; leave: () => void }>({
@@ -124,6 +136,7 @@ export function FeedSurface({
   const translationRevealed = revealedTranslations.includes(index);
   const segment = segments[index] ?? null;
   const progress = isActive ? audio.progress : 0;
+  const isPlaying = isActive && audio.playing;
   const showBuffering = isActive && audio.buffering;
   const showPlayBlocked = isActive && audio.playBlocked;
 
@@ -172,31 +185,36 @@ export function FeedSurface({
       </div>
 
       <div className="surface-player">
+        <button
+          type="button"
+          className={`player-control${showPlayBlocked ? " blocked" : ""}`}
+          onClick={togglePlayback}
+          aria-label={isPlaying ? t("surface.pauseAudio") : t("surface.playAudio")}
+        >
+          {isPlaying ? (
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="5" width="4" height="14" rx="1" />
+              <rect x="14" y="5" width="4" height="14" rx="1" />
+            </svg>
+          ) : (
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+          )}
+        </button>
         <div className={`track${showBuffering ? " buffering" : ""}`} aria-hidden="true">
           <span style={{ width: `${progress * 100}%` }} />
         </div>
         <button
           type="button"
-          className={`replay${showPlayBlocked ? " blocked" : ""}`}
-          onClick={showPlayBlocked ? resumePlayback : listeningOpen ? replaySentence : replayFull}
-          aria-label={
-            showPlayBlocked
-              ? t("surface.playAudio")
-              : listeningOpen
-                ? t("surface.replaySentence")
-                : t("surface.replayAudio")
-          }
+          className="player-control replay"
+          onClick={listeningOpen ? replaySentence : replayFull}
+          aria-label={listeningOpen ? t("surface.replaySentence") : t("surface.replayAudio")}
         >
-          {showPlayBlocked ? (
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M8 5v14l11-7z" />
-            </svg>
-          ) : (
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 4v6h6" />
-              <path d="M5.3 15a8 8 0 1 0 .7-7.6L4 10" />
-            </svg>
-          )}
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 4v6h6" />
+            <path d="M5.3 15a8 8 0 1 0 .7-7.6L4 10" />
+          </svg>
         </button>
       </div>
     </article>

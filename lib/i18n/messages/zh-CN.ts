@@ -10,6 +10,7 @@ export const zhCN = {
 
   "surface.account": "账号",
   "surface.playAudio": "播放音频",
+  "surface.pauseAudio": "暂停音频",
   "surface.replaySentence": "重播当前句",
   "surface.replayAudio": "重播音频",
 
