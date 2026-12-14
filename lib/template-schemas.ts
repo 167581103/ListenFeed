@@ -89,7 +89,7 @@ export function templateCatalog(): unknown {
       locales: [...SUPPORTED_LOCALES],
       defaultLocale: DEFAULT_LOCALE,
       fallbackOrder: ["activeLocale", DEFAULT_LOCALE, "firstAvailable"],
-      rule: "Keep target-language audio text (transcript[].line, blocks[].text, cloze segments/choices) as plain strings. Provide learner-facing copy (title, summary, notes, prompt, option labels, speaker, translation, terms) as locale maps keyed by en / zh-CN / ja (including en).",
+      rule: "Keep target-language audio text (transcript[].line, blocks[].text, cloze segments/choices) as plain strings. Provide learner-facing copy (pool label/description, composite@1 title/summary/notes/prompt/option labels/speaker/translation/terms, and transcript speaker/translation/terms) as locale maps keyed by en / zh-CN / ja (including en).",
     },
     templates: [
       {

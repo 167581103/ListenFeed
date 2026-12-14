@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { apiBase } from "@/lib/api-base";
 import { feedAssetUrl, type FeedPool } from "@/lib/feed-source";
+import { resolveLocalizedText } from "@/lib/i18n";
 import type { PoolIndexFile } from "@/lib/pool-snapshot";
 import { loadSession } from "@/lib/session-store";
 import { useI18n } from "./i18n-provider";
@@ -18,7 +19,7 @@ export function PoolBar({
   onSelect: (pool: FeedPool) => void;
   onNeedLogin: () => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [index, setIndex] = useState<PoolIndexFile | null>(null);
 
   useEffect(() => {
@@ -39,6 +40,13 @@ export function PoolBar({
       cancel = true;
     };
   }, [pool.visibility, refreshKey]);
+
+  useEffect(() => {
+    if (!index || index.visibility !== pool.visibility || pool.slug === "all") return;
+    if (!index.tags.some((tag) => tag.slug === pool.slug)) {
+      onSelect({ visibility: pool.visibility, slug: "all" });
+    }
+  }, [index, onSelect, pool.slug, pool.visibility]);
 
   const chooseVisibility = (visibility: FeedPool["visibility"]) => {
     if (visibility === "private" && !loadSession()) {
@@ -71,7 +79,7 @@ export function PoolBar({
           aria-current={pool.slug === tag.slug ? "true" : undefined}
           onClick={() => onSelect({ visibility: pool.visibility, slug: tag.slug })}
         >
-          {tag.label}
+          {resolveLocalizedText(tag.label, locale) || tag.slug}
         </button>
       ))}
     </nav>

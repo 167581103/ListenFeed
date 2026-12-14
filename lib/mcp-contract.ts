@@ -1,4 +1,11 @@
-import { normalizeLocalizedTerms, normalizeLocalizedText, type LocalizedIssue } from "./i18n";
+import {
+  DEFAULT_LOCALE,
+  SUPPORTED_LOCALES,
+  normalizeLocalizedTerms,
+  normalizeLocalizedText,
+  type LocalizedIssue,
+  type LocalizedText,
+} from "./i18n";
 import { validateLevel, validateTemplateData, type FieldError, type TemplateId } from "./template-schemas";
 import type { TranscriptLine } from "./feed-types";
 
@@ -24,8 +31,20 @@ export type ParsedTool =
       name: "create_pool";
       visibility: Visibility;
       slug: string;
-      label: string;
-      description?: string;
+      label: LocalizedText;
+      description?: LocalizedText;
+    }
+  | {
+      name: "update_pool";
+      visibility: Visibility;
+      slug: string;
+      label?: LocalizedText;
+      description?: LocalizedText | null;
+    }
+  | {
+      name: "delete_pool";
+      visibility: Visibility;
+      slug: string;
     }
   | {
       name: "create_audio_upload";
@@ -59,6 +78,8 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const EXTERNAL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const POOL_LABEL_MAX = 80;
+const POOL_DESCRIPTION_MAX = 280;
 
 export function parseToolCall(name: string, raw: unknown): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
   const args = asObject(raw) ?? {};
@@ -70,6 +91,10 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
     }
     case "create_pool":
       return parseCreatePool(args);
+    case "update_pool":
+      return parseUpdatePool(args);
+    case "delete_pool":
+      return parseDeletePool(args);
     case "create_audio_upload":
       return parseAudioUpload(args);
     case "upsert_card":
@@ -84,10 +109,42 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
 }
 
 export function toolCatalog(): unknown[] {
+  const localizedTextSchema = (maxLength?: number) => ({
+    description: `Plain string or locale map keyed by ${SUPPORTED_LOCALES.join(", ")} (include "${DEFAULT_LOCALE}" as the default fallback).`,
+    oneOf: [
+      { type: "string", ...(maxLength ? { maxLength } : {}) },
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          en: { type: "string", ...(maxLength ? { maxLength } : {}) },
+          "zh-CN": { type: "string", ...(maxLength ? { maxLength } : {}) },
+          ja: { type: "string", ...(maxLength ? { maxLength } : {}) },
+        },
+      },
+    ],
+  });
+
+  const localizedTermsSchema = {
+    description: `Plain string array or locale map keyed by ${SUPPORTED_LOCALES.join(", ")}.`,
+    oneOf: [
+      { type: "array", items: { type: "string" } },
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          en: { type: "array", items: { type: "string" } },
+          "zh-CN": { type: "array", items: { type: "string" } },
+          ja: { type: "array", items: { type: "string" } },
+        },
+      },
+    ],
+  };
+
   return [
     {
       name: "list_pools",
-      description: "List snapshot pools the token can use.",
+      description: "List snapshot pools (channels) the token can use, including localized label and description.",
       inputSchema: {
         type: "object",
         properties: { visibility: { type: "string", enum: ["public", "private"] } },
@@ -95,15 +152,46 @@ export function toolCatalog(): unknown[] {
     },
     {
       name: "create_pool",
-      description: "Create a tag pool. The same slug returns the existing pool.",
+      description:
+        "Create a channel (tag pool). The same slug returns the existing pool. Provide label and optional description as locale maps keyed by en, zh-CN, and ja (including en).",
       inputSchema: {
         type: "object",
         required: ["visibility", "slug", "label"],
         properties: {
           visibility: { type: "string", enum: ["public", "private"] },
-          slug: { type: "string" },
-          label: { type: "string" },
-          description: { type: "string" },
+          slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,47}$" },
+          label: localizedTextSchema(POOL_LABEL_MAX),
+          description: localizedTextSchema(POOL_DESCRIPTION_MAX),
+        },
+      },
+    },
+    {
+      name: "update_pool",
+      description:
+        "Rename a channel (tag pool) or update its description, then rebuild snapshots. Provide label and/or description as plain strings or locale maps keyed by en, zh-CN, and ja (pass null for description to clear it).",
+      inputSchema: {
+        type: "object",
+        required: ["visibility", "slug"],
+        properties: {
+          visibility: { type: "string", enum: ["public", "private"] },
+          slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,47}$" },
+          label: localizedTextSchema(POOL_LABEL_MAX),
+          description: {
+            oneOf: [{ type: "null" }, ...localizedTextSchema(POOL_DESCRIPTION_MAX).oneOf],
+          },
+        },
+      },
+    },
+    {
+      name: "delete_pool",
+      description:
+        "Delete an empty channel (tag pool) and rebuild snapshots. Refused with POOL_NOT_EMPTY if any card in the pool is not archived; archive all cards first with archive_card.",
+      inputSchema: {
+        type: "object",
+        required: ["visibility", "slug"],
+        properties: {
+          visibility: { type: "string", enum: ["public", "private"] },
+          slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,47}$" },
         },
       },
     },
@@ -125,18 +213,65 @@ export function toolCatalog(): unknown[] {
     },
     {
       name: "upsert_card",
-      description: "Write one card for an external id, after its audio is in R2. For composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en).",
-      inputSchema: { type: "object" },
+      description:
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en).",
+      inputSchema: {
+        type: "object",
+        required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
+        properties: {
+          externalId: { type: "string" },
+          visibility: { type: "string", enum: ["public", "private"] },
+          tags: { type: "array", items: { type: "string" } },
+          templateId: { type: "string", enum: ["choice", "read", "composite"] },
+          templateVersion: { type: "integer", const: 1 },
+          audioAssetId: { type: "string" },
+          data: { type: "object" },
+          transcript: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["speaker", "line"],
+              properties: {
+                speaker: localizedTextSchema(),
+                line: { type: "string" },
+                translation: localizedTextSchema(),
+                terms: localizedTermsSchema,
+                startMs: { type: "integer" },
+                endMs: { type: "integer" },
+              },
+            },
+          },
+          features: { type: "object" },
+          source: { type: "object" },
+          autoPublish: { type: "boolean" },
+          createMissingTags: { type: "boolean" },
+        },
+      },
     },
     {
       name: "publish_pool",
-      description: "Rebuild snapshot JSON for a visibility, optionally limited to tags.",
-      inputSchema: { type: "object" },
+      description: "Publish reviewing cards and rebuild snapshot JSON for a visibility, optionally limited to tags.",
+      inputSchema: {
+        type: "object",
+        required: ["visibility"],
+        properties: {
+          visibility: { type: "string", enum: ["public", "private"] },
+          tags: { type: "array", items: { type: "string" } },
+        },
+      },
     },
     {
       name: "archive_card",
-      description: "Remove a card from its snapshot pools.",
-      inputSchema: { type: "object" },
+      description: "Archive a card and remove it from its snapshot pools.",
+      inputSchema: {
+        type: "object",
+        required: ["externalId", "visibility"],
+        properties: {
+          externalId: { type: "string" },
+          visibility: { type: "string", enum: ["public", "private"] },
+          autoPublish: { type: "boolean" },
+        },
+      },
     },
   ];
 }
@@ -147,22 +282,137 @@ function parseCreatePool(args: Record<string, unknown>): { ok: true; tool: Parse
   if (typeof args.slug !== "string" || !SLUG.test(args.slug)) {
     return fail("INVALID_INPUT", "slug must match ^[a-z0-9][a-z0-9-]{0,47}$");
   }
-  if (typeof args.label !== "string" || args.label.trim() === "" || args.label.length > 80) {
-    return fail("INVALID_INPUT", "label must be 1–80 characters");
-  }
-  if (args.description != null && (typeof args.description !== "string" || args.description.length > 280)) {
-    return fail("INVALID_INPUT", "description must be a string up to 280 characters");
-  }
+  const label = parsePoolLabel(args.label);
+  if (!label.ok) return label;
+  const description = parsePoolDescription(args.description, false);
+  if (!description.ok) return description;
   return {
     ok: true,
     tool: {
       name: "create_pool",
       visibility,
       slug: args.slug,
-      label: args.label.trim(),
-      description: typeof args.description === "string" ? args.description : undefined,
+      label: label.value,
+      description: description.value ?? undefined,
     },
   };
+}
+
+function parseUpdatePool(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  const visibility = requiredVisibility(args.visibility);
+  if (!visibility) return fail("INVALID_INPUT", "visibility must be public or private");
+  if (typeof args.slug !== "string" || !SLUG.test(args.slug)) {
+    return fail("INVALID_INPUT", "slug must match ^[a-z0-9][a-z0-9-]{0,47}$");
+  }
+  const hasLabel = args.label !== undefined;
+  const hasDescription = args.description !== undefined;
+  if (!hasLabel && !hasDescription) {
+    return fail("INVALID_INPUT", "provide at least one of label or description");
+  }
+  let parsedLabel: LocalizedText | undefined;
+  if (hasLabel) {
+    const label = parsePoolLabel(args.label);
+    if (!label.ok) return label;
+    parsedLabel = label.value;
+  }
+  let parsedDescription: LocalizedText | null | undefined;
+  if (hasDescription) {
+    const description = parsePoolDescription(args.description, true);
+    if (!description.ok) return description;
+    parsedDescription = description.value;
+  }
+  return {
+    ok: true,
+    tool: {
+      name: "update_pool",
+      visibility,
+      slug: args.slug,
+      ...(hasLabel ? { label: parsedLabel } : {}),
+      ...(hasDescription ? { description: parsedDescription } : {}),
+    },
+  };
+}
+
+function parseDeletePool(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  const visibility = requiredVisibility(args.visibility);
+  if (!visibility) return fail("INVALID_INPUT", "visibility must be public or private");
+  if (typeof args.slug !== "string" || !SLUG.test(args.slug)) {
+    return fail("INVALID_INPUT", "slug must match ^[a-z0-9][a-z0-9-]{0,47}$");
+  }
+  return {
+    ok: true,
+    tool: {
+      name: "delete_pool",
+      visibility,
+      slug: args.slug,
+    },
+  };
+}
+
+function parsePoolLabel(
+  value: unknown,
+): { ok: true; value: LocalizedText } | { ok: false; error: ContractError } {
+  const issues: LocalizedIssue[] = [];
+  const normalized = normalizeLocalizedText(value, "label", issues, { required: true });
+  if (!normalized || issues.length > 0) {
+    return fail("INVALID_INPUT", issues[0]?.message ?? "label must be 1–80 characters or a locale map", false, issues);
+  }
+  if (typeof normalized === "string") {
+    const trimmed = normalized.trim();
+    if (trimmed === "" || trimmed.length > POOL_LABEL_MAX) {
+      return fail("INVALID_INPUT", `label must be 1–${POOL_LABEL_MAX} characters`);
+    }
+    return { ok: true, value: trimmed };
+  }
+  const trimmedMap: Partial<Record<(typeof SUPPORTED_LOCALES)[number], string>> = {};
+  for (const [locale, text] of Object.entries(normalized)) {
+    const trimmed = text.trim();
+    if (trimmed === "" || trimmed.length > POOL_LABEL_MAX) {
+      return fail("INVALID_INPUT", `label.${locale} must be 1–${POOL_LABEL_MAX} characters`, false, [
+        { path: `label.${locale}`, message: `must be 1–${POOL_LABEL_MAX} characters` },
+      ]);
+    }
+    trimmedMap[locale as (typeof SUPPORTED_LOCALES)[number]] = trimmed;
+  }
+  return { ok: true, value: trimmedMap };
+}
+
+function parsePoolDescription(
+  value: unknown,
+  allowNull: boolean,
+): { ok: true; value: LocalizedText | null | undefined } | { ok: false; error: ContractError } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (value === null) {
+    return allowNull ? { ok: true, value: null } : { ok: true, value: undefined };
+  }
+  const issues: LocalizedIssue[] = [];
+  const normalized = normalizeLocalizedText(value, "description", issues, {
+    required: false,
+    allowEmptyString: true,
+  });
+  if (normalized === null || normalized === undefined || issues.length > 0) {
+    return fail(
+      "INVALID_INPUT",
+      issues[0]?.message ?? `description must be a string up to ${POOL_DESCRIPTION_MAX} characters or a locale map`,
+      false,
+      issues,
+    );
+  }
+  if (typeof normalized === "string") {
+    if (normalized.length > POOL_DESCRIPTION_MAX) {
+      return fail("INVALID_INPUT", `description must be a string up to ${POOL_DESCRIPTION_MAX} characters`);
+    }
+    if (allowNull && normalized === "") return { ok: true, value: null };
+    return { ok: true, value: normalized };
+  }
+  for (const [locale, text] of Object.entries(normalized)) {
+    if (text.length > POOL_DESCRIPTION_MAX) {
+      return fail("INVALID_INPUT", `description.${locale} must be up to ${POOL_DESCRIPTION_MAX} characters`, false, [
+        { path: `description.${locale}`, message: `must be up to ${POOL_DESCRIPTION_MAX} characters` },
+      ]);
+    }
+  }
+  return { ok: true, value: normalized };
 }
 
 function parseAudioUpload(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {

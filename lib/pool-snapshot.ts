@@ -1,4 +1,5 @@
 import type { FeedLatest, FeedPage, PublishedItem } from "./feed-types";
+import { isLocalizedMap, type LocalizedText } from "./i18n";
 
 export const SNAPSHOT_PAGE_SIZE = 20;
 export const SHORT_CACHE = "public, max-age=30, stale-while-revalidate=300";
@@ -14,14 +15,14 @@ export type KnownPool = {
   visibility: "public" | "private";
   ownerId: string | null;
   slug: string;
-  label: string;
-  description: string | null;
+  label: LocalizedText;
+  description: LocalizedText | null;
 };
 
 export type PoolIndexTag = {
   slug: string;
-  label: string;
-  description: string | null;
+  label: LocalizedText;
+  description: LocalizedText | null;
   count: number;
   latestPage: number;
   maxSeq: number;
@@ -46,18 +47,34 @@ export type SnapshotTarget = {
   files: SnapshotFile[];
 };
 
-type Scope = { visibility: "public" | "private"; ownerId: string | null };
+export type SnapshotScope = { visibility: "public" | "private"; ownerId: string | null };
+
+export function poolLabelFromRow(row: { label?: unknown; i18n?: unknown }): LocalizedText {
+  const i18n = isLocalizedMap(row.i18n) ? row.i18n : null;
+  if (i18n && isLocalizedMap(i18n.label)) return i18n.label as LocalizedText;
+  return String(row.label ?? "");
+}
+
+export function poolDescriptionFromRow(row: { description?: unknown; i18n?: unknown }): LocalizedText | null {
+  const i18n = isLocalizedMap(row.i18n) ? row.i18n : null;
+  if (i18n && isLocalizedMap(i18n.description)) return i18n.description as LocalizedText;
+  return typeof row.description === "string" ? row.description : null;
+}
 
 export function buildSnapshots(args: {
   items: PublishableItem[];
   pools: KnownPool[];
+  ensureScopes?: SnapshotScope[];
   pageSize?: number;
   catalogVersion?: number;
   generatedAt: string;
 }): SnapshotTarget[] {
   const pageSize = args.pageSize ?? SNAPSHOT_PAGE_SIZE;
   const catalogVersion = args.catalogVersion ?? 1;
-  const scopes = new Map<string, Scope>();
+  const scopes = new Map<string, SnapshotScope>();
+  for (const scope of args.ensureScopes ?? []) {
+    scopes.set(scopeKey(scope), scope);
+  }
   for (const item of args.items) {
     const scope = scopeOfItem(item);
     scopes.set(scopeKey(scope), scope);
@@ -177,19 +194,19 @@ function summarize(items: PublishableItem[], pageSize: number) {
   };
 }
 
-function scopeOfItem(item: PublishableItem): Scope {
+function scopeOfItem(item: PublishableItem): SnapshotScope {
   const visibility = item.visibility ?? "public";
   return { visibility, ownerId: visibility === "private" ? item.ownerId : null };
 }
 
-function scopeOfPool(pool: KnownPool): Scope {
+function scopeOfPool(pool: KnownPool): SnapshotScope {
   return { visibility: pool.visibility, ownerId: pool.visibility === "private" ? pool.ownerId : null };
 }
 
-function scopeKey(scope: Scope): string {
+function scopeKey(scope: SnapshotScope): string {
   return `${scope.visibility}:${scope.ownerId ?? ""}`;
 }
 
-function sameScope(left: Scope, right: Scope): boolean {
+function sameScope(left: SnapshotScope, right: SnapshotScope): boolean {
   return left.visibility === right.visibility && left.ownerId === right.ownerId;
 }

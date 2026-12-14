@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseToolCall } from "../lib/mcp-contract";
+import { parseToolCall, toolCatalog } from "../lib/mcp-contract";
 
 const sha = "ab".repeat(32);
 
@@ -164,4 +164,77 @@ test("upsert rejects unsupported locales in transcript", () => {
   });
   assert.equal(parsed.ok, false);
   if (!parsed.ok) assert.equal(parsed.error.code, "INVALID_INPUT");
+});
+
+test("create_pool accepts localized label and description and rejects unknown locales or oversized text", () => {
+  const ok = parseToolCall("create_pool", {
+    visibility: "private",
+    slug: "conv37-magazine",
+    label: { en: "Weekly Magazine", "zh-CN": "便利店会话37·周刊杂志", ja: "コンビニ会話37・週刊誌" },
+    description: { en: "N5 convenience store", "zh-CN": "N5 便利店会话" },
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok && ok.tool.name === "create_pool") {
+    assert.deepEqual(ok.tool.label, {
+      en: "Weekly Magazine",
+      "zh-CN": "便利店会话37·周刊杂志",
+      ja: "コンビニ会話37・週刊誌",
+    });
+  }
+
+  const badLocale = parseToolCall("create_pool", {
+    visibility: "private",
+    slug: "conv37-magazine",
+    label: { fr: "Magazine" },
+  });
+  assert.equal(badLocale.ok, false);
+  if (!badLocale.ok) assert.equal(badLocale.error.code, "INVALID_INPUT");
+
+  const tooLong = parseToolCall("create_pool", {
+    visibility: "private",
+    slug: "conv37-magazine",
+    label: { en: "x".repeat(81) },
+  });
+  assert.equal(tooLong.ok, false);
+  if (!tooLong.ok) assert.equal(tooLong.error.code, "INVALID_INPUT");
+});
+
+test("update_pool requires label or description and allows clearing description with null", () => {
+  const empty = parseToolCall("update_pool", { visibility: "private", slug: "daily-jp" });
+  assert.equal(empty.ok, false);
+
+  const rename = parseToolCall("update_pool", {
+    visibility: "private",
+    slug: "daily-jp",
+    label: { en: "Daily Japanese", "zh-CN": "每日日语", ja: "毎日日本語" },
+    description: null,
+  });
+  assert.equal(rename.ok, true);
+  if (rename.ok && rename.tool.name === "update_pool") {
+    assert.deepEqual(rename.tool.label, { en: "Daily Japanese", "zh-CN": "每日日语", ja: "毎日日本語" });
+    assert.equal(rename.tool.description, null);
+  }
+});
+
+test("delete_pool validates visibility and slug and toolCatalog exposes all 8 tools", () => {
+  const del = parseToolCall("delete_pool", { visibility: "private", slug: "old-pool" });
+  assert.equal(del.ok, true);
+  if (del.ok && del.tool.name === "delete_pool") {
+    assert.equal(del.tool.slug, "old-pool");
+  }
+
+  const bad = parseToolCall("delete_pool", { visibility: "private", slug: "Bad_Slug" });
+  assert.equal(bad.ok, false);
+
+  const names = (toolCatalog() as { name: string }[]).map((entry) => entry.name);
+  assert.deepEqual(names, [
+    "list_pools",
+    "create_pool",
+    "update_pool",
+    "delete_pool",
+    "create_audio_upload",
+    "upsert_card",
+    "publish_pool",
+    "archive_card",
+  ]);
 });

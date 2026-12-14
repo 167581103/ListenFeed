@@ -1,5 +1,10 @@
 import { FEED_ITEM_SELECT, toPublishableItem } from "../../lib/published-item";
-import { buildSnapshots, type KnownPool } from "../../lib/pool-snapshot";
+import {
+  buildSnapshots,
+  poolDescriptionFromRow,
+  poolLabelFromRow,
+  type KnownPool,
+} from "../../lib/pool-snapshot";
 import { rows, type Sql } from "./db";
 
 export type RebuiltPool = { prefix: string; count: number; maxSeq: number };
@@ -21,7 +26,7 @@ export async function rebuildScope(
   );
   const poolRows = await rows(
     sql,
-    `SELECT visibility, owner_id, slug, label, description
+    `SELECT visibility, owner_id, slug, label, description, i18n
        FROM pools
       WHERE visibility = $1 AND owner_id IS NOT DISTINCT FROM $2::uuid
       ORDER BY slug`,
@@ -31,13 +36,14 @@ export async function rebuildScope(
     visibility: row.visibility === "private" ? "private" : "public",
     ownerId: typeof row.owner_id === "string" ? row.owner_id : null,
     slug: String(row.slug),
-    label: String(row.label),
-    description: typeof row.description === "string" ? row.description : null,
+    label: poolLabelFromRow(row),
+    description: poolDescriptionFromRow(row),
   }));
   const generatedAt = new Date().toISOString();
   const targets = buildSnapshots({
     items: itemRows.map((row) => toPublishableItem(row)),
     pools,
+    ensureScopes: [scope],
     generatedAt,
   });
   const rebuilt: RebuiltPool[] = [];
@@ -76,6 +82,25 @@ export async function rebuildScope(
     );
   }
   return rebuilt;
+}
+
+export async function deletePoolSnapshots(
+  env: Env,
+  scope: { visibility: "public" | "private"; ownerId: string | null },
+  slug: string,
+): Promise<void> {
+  const bucket = scope.visibility === "private" ? env.PRIVATE : env.MEDIA;
+  const prefix =
+    scope.visibility === "private"
+      ? `users/${scope.ownerId}/feed/tags/${slug}/`
+      : `feed/public/tags/${slug}/`;
+  let cursor: string | undefined;
+  do {
+    const listed = await bucket.list({ prefix, cursor });
+    const keys = listed.objects.map((object) => object.key);
+    if (keys.length > 0) await bucket.delete(keys);
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
 }
 
 export function shortPrefix(prefix: string): string | null {

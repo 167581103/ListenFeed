@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSnapshots, type PublishableItem } from "../lib/pool-snapshot";
+import { buildSnapshots, poolDescriptionFromRow, poolLabelFromRow, type PublishableItem } from "../lib/pool-snapshot";
 
 function item(partial: Partial<PublishableItem> & Pick<PublishableItem, "id" | "visibility" | "ownerId">): PublishableItem {
   return {
@@ -49,4 +49,30 @@ test("a private pool never writes the public feed", () => {
   assert.equal(index.tags[0].slug, "daily");
   assert.equal(index.tags[0].count, 1);
   assert.equal(index.all.count, 1);
+});
+
+test("buildSnapshots preserves localized pool metadata and writes empty scope when ensureScopes is given", () => {
+  const label = poolLabelFromRow({
+    label: "Weekly Magazine",
+    i18n: { label: { en: "Weekly Magazine", "zh-CN": "周刊杂志", ja: "週刊誌" } },
+  });
+  const description = poolDescriptionFromRow({
+    description: "N5 dialogue",
+    i18n: { description: { en: "N5 dialogue", "zh-CN": "N5 会话" } },
+  });
+  assert.deepEqual(label, { en: "Weekly Magazine", "zh-CN": "周刊杂志", ja: "週刊誌" });
+  assert.deepEqual(description, { en: "N5 dialogue", "zh-CN": "N5 会话" });
+
+  const targets = buildSnapshots({
+    items: [],
+    pools: [],
+    ensureScopes: [{ visibility: "private", ownerId: "user-2" }],
+    generatedAt: "2026-12-14T00:00:00.000Z",
+  });
+  assert.equal(targets.length, 1);
+  const indexFile = targets[0].files.find((file) => file.key === "users/user-2/feed/index.json");
+  assert.ok(indexFile);
+  const index = JSON.parse(indexFile.body);
+  assert.deepEqual(index.tags, []);
+  assert.equal(index.all.count, 0);
 });
