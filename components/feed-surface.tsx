@@ -95,6 +95,11 @@ export function FeedSurface({
     playSegment(nextIndex);
   };
 
+  const playSentence = (sentenceIndex: number) => {
+    if (segments.length === 0) return;
+    playSegment(clampSentenceIndex(sentenceIndex, segments.length));
+  };
+
   const jumpToSentence = (sentenceIndex: number) => {
     const next = clampSentenceIndex(sentenceIndex, segments.length);
     indexRef.current = next;
@@ -131,7 +136,13 @@ export function FeedSurface({
         </header>
 
         <div className="surface-stage">
-          <CardStage card={card} progress={progress} onJumpToSentence={jumpToSentence} />
+          <CardStage
+            card={card}
+            progress={progress}
+            onJumpToSentence={jumpToSentence}
+            onPlaySentence={playSentence}
+            onReplayFull={replayFull}
+          />
         </div>
 
         {listeningOpen && (

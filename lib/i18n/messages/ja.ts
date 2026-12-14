@@ -20,9 +20,13 @@ export const ja: MessageCatalog = {
   "card.unknownTemplate": "不明なカードテンプレート：{renderer}",
 
   "composite.step": "{current} / {total}",
+  "composite.stepsNavLabel": "練習ステップ",
+  "composite.stepLabel": "練習 {n}",
   "composite.listenFirst": "先に音声を聞く",
   "composite.next": "次へ",
   "composite.done": "完了",
+  "composite.replayAndPractice": "もう一度聴いて練習",
+  "composite.playSentence": "{n}文目を再生",
   "composite.focusSentence": "{n}文目を精聴",
   "composite.submit": "提出",
   "composite.taskLabel": "練習",

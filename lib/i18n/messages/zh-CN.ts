@@ -18,9 +18,13 @@ export const zhCN = {
   "card.unknownTemplate": "不认识的卡片模板：{renderer}",
 
   "composite.step": "{current} / {total}",
+  "composite.stepsNavLabel": "练习步骤",
+  "composite.stepLabel": "第 {n} 题",
   "composite.listenFirst": "先听音频",
   "composite.next": "下一步",
   "composite.done": "做完了",
+  "composite.replayAndPractice": "重新播放并练习",
+  "composite.playSentence": "播放第 {n} 句",
   "composite.focusSentence": "精听第 {n} 句",
   "composite.submit": "提交",
   "composite.taskLabel": "练习",

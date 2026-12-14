@@ -1,9 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { boundValue, type CardTemplate } from "@/lib/card-template";
 import type { TranscriptLine } from "@/lib/feed-types";
 import { resolveLocalizedTerms, resolveLocalizedText, type Locale } from "@/lib/i18n";
+import {
+  clearPracticeState,
+  loadPracticeState,
+  savePracticeState,
+  type CompositeTaskAnswer,
+} from "@/lib/practice-store";
 import type { PresentationKind, RevealMode } from "@/lib/template-schemas";
 import { useI18n } from "../../i18n-provider";
 import { PresentationView } from "./presentations";
@@ -19,17 +25,23 @@ import type {
 type StageView = "task" | "transcript";
 
 export function CompositeTemplate({
+  feedId,
   template,
   data,
   transcript,
   progress,
   onJumpToSentence,
+  onPlaySentence,
+  onReplayFull,
 }: {
+  feedId: string;
   template: CardTemplate;
   data: Record<string, unknown>;
   transcript: TranscriptLine[];
   progress: number;
   onJumpToSentence?: (sentenceIndex: number) => void;
+  onPlaySentence?: (sentenceIndex: number) => void;
+  onReplayFull?: () => void;
 }) {
   const { locale, t } = useI18n();
   const title = resolveLocalizedText(boundValue(data, template.binds, "title"), locale);
@@ -39,12 +51,15 @@ export function CompositeTemplate({
   const hasTasks = tasks.length > 0;
   const hasTranscript = lines.length > 0 || Boolean(presentation.notes);
 
+  const [initial] = useState(() => sanitizeSavedState(loadPracticeState(feedId), tasks));
   const [view, setView] = useState<StageView>(() => (hasTasks ? "task" : "transcript"));
-  const [unlockedEarly, setUnlockedEarly] = useState(false);
+  const [unlockedEarly, setUnlockedEarly] = useState(() => initial.unlockedEarly);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [step, setStep] = useState(0);
-  const [grades, setGrades] = useState<Record<string, boolean>>({});
-  const [locks, setLocks] = useState<Record<string, true>>({});
+  const [step, setStep] = useState(() => initial.step);
+  const [grades, setGrades] = useState<Record<string, boolean>>(() => initial.grades);
+  const [answers, setAnswers] = useState<Record<string, CompositeTaskAnswer>>(() => initial.answers);
+  const [locks, setLocks] = useState<Record<string, true>>(() => initial.locks);
+  const [attempt, setAttempt] = useState(0);
 
   const stepIndex = tasks.length === 0 ? 0 : Math.min(step, tasks.length - 1);
   const task = tasks[stepIndex];
@@ -52,8 +67,28 @@ export function CompositeTemplate({
   if (task && open && locks[task.id] !== true) {
     setLocks({ ...locks, [task.id]: true });
   }
-  const revealed = !task || open || locks[task.id] === true;
+
+  useEffect(() => {
+    if (!hasTasks) return;
+    const hasProgress =
+      stepIndex > 0 ||
+      unlockedEarly ||
+      Object.keys(grades).length > 0 ||
+      Object.keys(answers).length > 0 ||
+      Object.keys(locks).length > 0;
+    if (!hasProgress) return;
+    savePracticeState(feedId, {
+      step: stepIndex,
+      grades,
+      answers,
+      locks,
+      unlockedEarly,
+    });
+  }, [answers, feedId, grades, hasTasks, locks, stepIndex, unlockedEarly]);
+
+  const revealed = !task || open || locks[task.id] === true || grades[task.id] !== undefined;
   const allDone = !hasTasks || tasks.every((item) => grades[item.id] !== undefined);
+  const hasAnyGraded = Object.keys(grades).length > 0;
   const transcriptLocked = hasTasks && !allDone && !unlockedEarly;
   const grade = task ? grades[task.id] : undefined;
   const graded = grade !== undefined;
@@ -65,6 +100,19 @@ export function CompositeTemplate({
   const toggleView = () => {
     setConfirmOpen(false);
     setView((current) => (current === "transcript" ? "task" : "transcript"));
+  };
+
+  const handleReplayAndPractice = () => {
+    clearPracticeState(feedId);
+    setConfirmOpen(false);
+    setUnlockedEarly(false);
+    setStep(0);
+    setGrades({});
+    setAnswers({});
+    setLocks({});
+    setView("task");
+    setAttempt((current) => current + 1);
+    onReplayFull?.();
   };
 
   return (
@@ -86,34 +134,68 @@ export function CompositeTemplate({
       {presentation.summary && <p className="composite-summary">{presentation.summary}</p>}
 
       {activeView === "transcript" ? (
-        <PresentationView
-          presentation={presentation}
-          lines={lines}
-          locked={transcriptLocked}
-          confirmOpen={confirmOpen}
-          onRequestReveal={() => setConfirmOpen(true)}
-          onConfirmReveal={() => {
-            setUnlockedEarly(true);
-            setConfirmOpen(false);
-          }}
-          onCancelReveal={() => setConfirmOpen(false)}
-        />
+        <div className="composite-transcript-wrap">
+          <PresentationView
+            presentation={presentation}
+            lines={lines}
+            locked={transcriptLocked}
+            confirmOpen={confirmOpen}
+            onRequestReveal={() => setConfirmOpen(true)}
+            onConfirmReveal={() => {
+              setUnlockedEarly(true);
+              setConfirmOpen(false);
+            }}
+            onCancelReveal={() => setConfirmOpen(false)}
+          />
+          {hasTasks && (allDone || hasAnyGraded) && (
+            <button type="button" className="secondary-action" onClick={handleReplayAndPractice}>
+              {t("composite.replayAndPractice")}
+            </button>
+          )}
+        </div>
       ) : (
         task && (
           <section className="composite-task" aria-label={t("composite.taskLabel")}>
             {tasks.length > 1 && (
-              <p className="composite-step">{t("composite.step", { current: stepIndex + 1, total: tasks.length })}</p>
+              <div className="composite-steps" role="tablist" aria-label={t("composite.stepsNavLabel")}>
+                {tasks.map((item, index) => {
+                  const active = index === stepIndex;
+                  const itemGrade = grades[item.id];
+                  const state = itemGrade === true ? " right" : itemGrade === false ? " missed" : "";
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      aria-label={t("composite.stepLabel", { n: index + 1 })}
+                      className={`composite-step-tab${active ? " active" : ""}${state}`}
+                      onClick={() => setStep(index)}
+                    >
+                      <span>{index + 1}</span>
+                      {itemGrade === true && <span className="composite-step-mark" aria-hidden="true">✓</span>}
+                      {itemGrade === false && <span className="composite-step-mark" aria-hidden="true">×</span>}
+                    </button>
+                  );
+                })}
+              </div>
             )}
             {!revealed && <p className="composite-wait">{t("composite.listenFirst")}</p>}
             {revealed && (
               <TaskView
-                key={task.id}
+                key={`${task.id}:${attempt}`}
                 task={task}
+                savedAnswer={answers[task.id]}
+                graded={graded}
+                onAnswerChange={(answer) => {
+                  setAnswers((current) => ({ ...current, [task.id]: answer }));
+                }}
                 onGraded={(correct) => {
                   setGrades((current) =>
                     current[task.id] !== undefined ? current : { ...current, [task.id]: correct },
                   );
                 }}
+                onPlaySentence={onPlaySentence}
               />
             )}
             {(showFocus || (graded && hasNext)) && (
@@ -137,15 +219,20 @@ export function CompositeTemplate({
             {allDone && (
               <div className="composite-done-row">
                 <p className="composite-done">{t("composite.done")}</p>
-                {hasTranscript && (
-                  <button
-                    type="button"
-                    className="secondary-action"
-                    onClick={() => setView("transcript")}
-                  >
-                    {t("composite.viewTranscript")}
+                <div className="composite-done-actions">
+                  <button type="button" className="primary-action" onClick={handleReplayAndPractice}>
+                    {t("composite.replayAndPractice")}
                   </button>
-                )}
+                  {hasTranscript && (
+                    <button
+                      type="button"
+                      className="secondary-action"
+                      onClick={() => setView("transcript")}
+                    >
+                      {t("composite.viewTranscript")}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </section>
@@ -153,6 +240,42 @@ export function CompositeTemplate({
       )}
     </div>
   );
+}
+
+function sanitizeSavedState(
+  saved: ReturnType<typeof loadPracticeState>,
+  tasks: CompositeTask[],
+): {
+  step: number;
+  grades: Record<string, boolean>;
+  answers: Record<string, CompositeTaskAnswer>;
+  locks: Record<string, true>;
+  unlockedEarly: boolean;
+} {
+  if (!saved) {
+    return { step: 0, grades: {}, answers: {}, locks: {}, unlockedEarly: false };
+  }
+  const validIds = new Set(tasks.map((item) => item.id));
+  const grades: Record<string, boolean> = {};
+  for (const [id, result] of Object.entries(saved.grades)) {
+    if (validIds.has(id)) grades[id] = result;
+  }
+  const answers: Record<string, CompositeTaskAnswer> = {};
+  for (const [id, answer] of Object.entries(saved.answers)) {
+    if (validIds.has(id)) answers[id] = answer;
+  }
+  const locks: Record<string, true> = {};
+  for (const [id, locked] of Object.entries(saved.locks)) {
+    if (validIds.has(id) && locked) locks[id] = true;
+  }
+  const maxStep = Math.max(0, tasks.length - 1);
+  return {
+    step: Math.min(Math.max(0, saved.step), maxStep),
+    grades,
+    answers,
+    locks,
+    unlockedEarly: saved.unlockedEarly,
+  };
 }
 
 function resolveTranscriptLines(
