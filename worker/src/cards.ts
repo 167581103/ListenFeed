@@ -3,22 +3,26 @@ import {
   isLocalizedMap,
   resolveLocalizedTerms,
   resolveLocalizedText,
+  type LocalizedText,
 } from "../../lib/i18n";
 import type { ParsedTool, Scope } from "../../lib/mcp-contract";
+import { poolDescriptionFromRow, poolLabelFromRow } from "../../lib/pool-snapshot";
 import { allows, requireScope, type Actor } from "./auth";
 import { bucketFor, bucketName, findAudio, objectKey, presignPut, requireUploaded } from "./audio";
 import { one, rows, type Sql } from "./db";
 import { ApiError } from "./errors";
-import { rebuildScope, relativePools, shortPrefix } from "./publish";
+import { deletePoolSnapshots, rebuildScope, relativePools, shortPrefix } from "./publish";
 
 type UploadTool = Extract<ParsedTool, { name: "create_audio_upload" }>;
 type UpsertTool = Extract<ParsedTool, { name: "upsert_card" }>;
 type PoolTool = Extract<ParsedTool, { name: "create_pool" }>;
+type UpdatePoolTool = Extract<ParsedTool, { name: "update_pool" }>;
+type DeletePoolTool = Extract<ParsedTool, { name: "delete_pool" }>;
 
 export async function listPools(sql: Sql, actor: Actor, visibility?: "public" | "private") {
   const listed = await rows(
     sql,
-    `SELECT visibility, slug, label, description,
+    `SELECT visibility, slug, label, description, i18n,
             (SELECT count(*)::int FROM feed_item_pools fip
                JOIN feed_items fi ON fi.id = fip.feed_item_id
               WHERE fip.pool_id = pools.id AND fi.status = 'published') AS count
@@ -32,8 +36,8 @@ export async function listPools(sql: Sql, actor: Actor, visibility?: "public" | 
     pools: listed.map((row) => ({
       visibility: row.visibility,
       slug: row.slug,
-      label: row.label,
-      description: row.description,
+      label: poolLabelFromRow(row),
+      description: poolDescriptionFromRow(row),
       count: Number(row.count ?? 0),
     })),
   };
@@ -45,24 +49,120 @@ export async function createPool(env: Env, sql: Sql, actor: Actor, tool: PoolToo
   const ownerId = tool.visibility === "private" ? actor.id : null;
   const existing = await findPool(sql, tool.visibility, ownerId, tool.slug);
   if (existing) {
-    return { poolId: String(existing.id), visibility: tool.visibility, slug: tool.slug, created: false };
+    return {
+      poolId: String(existing.id),
+      visibility: tool.visibility,
+      slug: tool.slug,
+      label: poolLabelFromRow(existing),
+      description: poolDescriptionFromRow(existing),
+      created: false,
+    };
   }
+  const stored = serializePoolMeta(tool.label, tool.description ?? null);
   try {
     const created = await one(
       sql,
-      `INSERT INTO pools (visibility, owner_id, slug, label, description)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id`,
-      [tool.visibility, ownerId, tool.slug, tool.label, tool.description ?? null],
+      `INSERT INTO pools (visibility, owner_id, slug, label, description, i18n)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+       RETURNING id, label, description, i18n`,
+      [tool.visibility, ownerId, tool.slug, stored.label, stored.description, stored.i18nJson],
     );
     await rebuildScope(env, sql, { visibility: tool.visibility, ownerId });
-    return { poolId: String(created?.id), visibility: tool.visibility, slug: tool.slug, created: true };
+    return {
+      poolId: String(created?.id),
+      visibility: tool.visibility,
+      slug: tool.slug,
+      label: created ? poolLabelFromRow(created) : tool.label,
+      description: created ? poolDescriptionFromRow(created) : tool.description ?? null,
+      created: true,
+    };
   } catch (error) {
     if (!isUnique(error)) throw error;
     const again = await findPool(sql, tool.visibility, ownerId, tool.slug);
     if (!again) throw error;
-    return { poolId: String(again.id), visibility: tool.visibility, slug: tool.slug, created: false };
+    return {
+      poolId: String(again.id),
+      visibility: tool.visibility,
+      slug: tool.slug,
+      label: poolLabelFromRow(again),
+      description: poolDescriptionFromRow(again),
+      created: false,
+    };
   }
+}
+
+export async function updatePool(env: Env, sql: Sql, actor: Actor, tool: UpdatePoolTool) {
+  if (tool.visibility === "private") requireScope(actor, "private:write");
+  else requireScope(actor, "public:publish");
+  const ownerId = tool.visibility === "private" ? actor.id : null;
+  const existing = await findPool(sql, tool.visibility, ownerId, tool.slug);
+  if (!existing) throw new ApiError(404, "NOT_FOUND", `Pool "${tool.slug}" not found`);
+
+  const nextLabel: LocalizedText = tool.label !== undefined ? tool.label : poolLabelFromRow(existing);
+  const nextDescription: LocalizedText | null =
+    tool.description !== undefined ? tool.description : poolDescriptionFromRow(existing);
+  const stored = serializePoolMeta(nextLabel, nextDescription);
+
+  const updated = await one(
+    sql,
+    `UPDATE pools
+        SET label = $2,
+            description = $3,
+            i18n = $4::jsonb
+      WHERE id = $1
+      RETURNING id, label, description, i18n`,
+    [existing.id, stored.label, stored.description, stored.i18nJson],
+  );
+  await rebuildScope(env, sql, { visibility: tool.visibility, ownerId });
+  return {
+    poolId: String(updated?.id ?? existing.id),
+    visibility: tool.visibility,
+    slug: tool.slug,
+    label: updated ? poolLabelFromRow(updated) : nextLabel,
+    description: updated ? poolDescriptionFromRow(updated) : nextDescription,
+  };
+}
+
+export async function deletePool(env: Env, sql: Sql, actor: Actor, tool: DeletePoolTool) {
+  if (tool.visibility === "private") requireScope(actor, "private:write");
+  else requireScope(actor, "public:publish");
+  const ownerId = tool.visibility === "private" ? actor.id : null;
+  const existing = await findPool(sql, tool.visibility, ownerId, tool.slug);
+  if (!existing) throw new ApiError(404, "NOT_FOUND", `Pool "${tool.slug}" not found`);
+
+  const blocking = await rows(
+    sql,
+    `SELECT fi.external_id, fi.status
+       FROM feed_item_pools fip
+       JOIN feed_items fi ON fi.id = fip.feed_item_id
+      WHERE fip.pool_id = $1
+        AND fi.status <> 'archived'
+      ORDER BY fi.created_at DESC`,
+    [existing.id],
+  );
+  if (blocking.length > 0) {
+    throw new ApiError(
+      409,
+      "POOL_NOT_EMPTY",
+      "Archive all cards in this pool before deleting it",
+      {
+        activeCount: blocking.length,
+        blockingExternalIds: blocking
+          .slice(0, 20)
+          .map((row) => (typeof row.external_id === "string" ? row.external_id : null))
+          .filter((id): id is string => id !== null),
+      },
+    );
+  }
+
+  await sql.query("DELETE FROM pools WHERE id = $1", [existing.id]);
+  await deletePoolSnapshots(env, { visibility: tool.visibility, ownerId }, tool.slug);
+  await rebuildScope(env, sql, { visibility: tool.visibility, ownerId });
+  return {
+    deleted: true,
+    visibility: tool.visibility,
+    slug: tool.slug,
+  };
 }
 
 export async function createAudioUpload(env: Env, sql: Sql, actor: Actor, tool: UploadTool) {
@@ -400,10 +500,24 @@ async function resolvePools(sql: Sql, tool: UpsertTool, ownerId: string | null):
 async function findPool(sql: Sql, visibility: string, ownerId: string | null, slug: string) {
   return one(
     sql,
-    `SELECT id FROM pools
+    `SELECT id, label, description, i18n FROM pools
       WHERE visibility = $1 AND slug = $2 AND owner_id IS NOT DISTINCT FROM $3::uuid`,
     [visibility, slug, ownerId],
   );
+}
+
+function serializePoolMeta(
+  label: LocalizedText,
+  description: LocalizedText | null,
+): { label: string; description: string | null; i18nJson: string | null } {
+  const i18nPayload: Record<string, unknown> = {};
+  if (isLocalizedMap(label)) i18nPayload.label = label;
+  if (description !== null && isLocalizedMap(description)) i18nPayload.description = description;
+  return {
+    label: resolveLocalizedText(label, DEFAULT_LOCALE),
+    description: description === null ? null : resolveLocalizedText(description, DEFAULT_LOCALE),
+    i18nJson: Object.keys(i18nPayload).length > 0 ? JSON.stringify(i18nPayload) : null,
+  };
 }
 
 function cardNotes(data: Record<string, unknown>): string {

@@ -34,7 +34,7 @@ upsert_card ── status = published ──► 快照 latest.json
 | --- | --- | --- |
 | `initialize` | 不需要 | `protocolVersion` `2025-03-26`，`serverInfo.name` `listenfeed`，`serverInfo.version` `0.1.0` |
 | `ping` | 不需要 | `{}` |
-| `tools/list` | 令牌 | 六个工具的名字和 `inputSchema` |
+| `tools/list` | 令牌 | 八个工具的名字、说明与 `inputSchema` |
 | `resources/list` | 令牌 | `listenfeed://templates`，`listenfeed://pools` |
 | `resources/read` | 令牌 | `params.uri` 对应的 JSON 文本 |
 | `tools/call` | 令牌 | `params.name`，`params.arguments` |
@@ -56,9 +56,9 @@ upsert_card ── status = published ──► 快照 latest.json
 | 范围 | 允许的调用 |
 | --- | --- |
 | `private:read` | 随令牌签发。读私人池 |
-| `private:write` | `create_pool`（`private`）、`create_audio_upload`（`private`）、`upsert_card`（`private`）、`publish_pool`（`private`）、`archive_card`（`private`） |
+| `private:write` | `create_pool`（`private`）、`update_pool`（`private`）、`delete_pool`（`private`）、`create_audio_upload`（`private`）、`upsert_card`（`private`）、`publish_pool`（`private`）、`archive_card`（`private`） |
 | `public:write` | `create_audio_upload`（`public`）、`upsert_card`（`public`） |
-| `public:publish` | `create_pool`（`public`）、`publish_pool`（`public`）、`archive_card`（`public`）。`upsert_card` 在 `public` 且 `autoPublish` 为真时发布快照 |
+| `public:publish` | `create_pool`（`public`）、`update_pool`（`public`）、`delete_pool`（`public`）、`publish_pool`（`public`）、`archive_card`（`public`）。`upsert_card` 在 `public` 且 `autoPublish` 为真时发布快照 |
 
 缺少所需范围时，工具结果 `isError` 为真，`code` 为 `FORBIDDEN_SCOPE`。
 
@@ -85,16 +85,26 @@ upsert_card ── status = published ──► 快照 latest.json
 
 ## 池
 
-`slug` 匹配 `^[a-z0-9][a-z0-9-]{0,47}$`。
+每个池对应界面顶部的频道。`slug` 匹配 `^[a-z0-9][a-z0-9-]{0,47}$`。
 
-`label` 为 1–80 个字符。`description` 缺省为空，最长 280 个字符。
+`label` 为非空 `LocalizedText`，每个语言值 1–80 个字符。`description` 缺省为空，有值时为 `LocalizedText`，每个语言值最长 280 个字符。
 
 ### list_pools
 
 参数 `visibility` 缺省时返回公共池和该用户的私人池。传入 `public` 或 `private` 时只返回该侧。
 
 ```json
-{ "pools": [{ "visibility": "private", "slug": "daily-jp-news", "label": "每日日语新闻", "description": null, "count": 12 }] }
+{
+  "pools": [
+    {
+      "visibility": "private",
+      "slug": "daily-jp-news",
+      "label": { "en": "Daily Japanese News", "zh-CN": "每日日语新闻", "ja": "毎日日本語ニュース" },
+      "description": null,
+      "count": 12
+    }
+  ]
+}
 ```
 
 `count` 是该池里 `status` 为 `published` 的卡片数。
@@ -102,10 +112,43 @@ upsert_card ── status = published ──► 快照 latest.json
 ### create_pool
 
 ```json
-{ "visibility": "private", "slug": "daily-jp-news", "label": "每日日语新闻", "description": "定时新闻" }
+{
+  "visibility": "private",
+  "slug": "daily-jp-news",
+  "label": { "en": "Daily Japanese News", "zh-CN": "每日日语新闻", "ja": "毎日日本語ニュース" },
+  "description": { "en": "Scheduled news feed", "zh-CN": "定时新闻" }
+}
 ```
 
-同一 `visibility` 与 `slug` 已存在时，`created` 为假，返回原 `poolId`。新建时 `created` 为真，并写出该侧快照。
+同一 `visibility` 与 `slug` 已存在时，`created` 为假，返回原 `poolId`、`label` 与 `description`。新建时 `created` 为真，并写出该侧快照。
+
+### update_pool
+
+重命名频道或修改频道描述。参数需至少提供 `label` 或 `description` 之一。`description` 传入 `null` 或空字符串时清空描述。
+
+```json
+{
+  "visibility": "private",
+  "slug": "daily-jp-news",
+  "label": { "en": "Daily Japanese News", "zh-CN": "每日日语新闻", "ja": "毎日日本語ニュース" }
+}
+```
+
+找不到频道时，`code` 为 `NOT_FOUND`。更新后重写该侧快照，返回 `{ "poolId", "visibility", "slug", "label", "description" }`。
+
+### delete_pool
+
+删除频道，并清理该频道对应的 R2 快照文件、重写该侧索引。
+
+```json
+{ "visibility": "private", "slug": "daily-jp-news" }
+```
+
+找不到频道时，`code` 为 `NOT_FOUND`。
+
+频道内存在任意 `status` 不是 `archived` 的卡片时，拒绝删除，`code` 为 `POOL_NOT_EMPTY`，`details` 包含 `{ "activeCount", "blockingExternalIds" }`。先用 `archive_card` 归档全部卡片后再调用 `delete_pool`。
+
+删除成功时返回 `{ "deleted": true, "visibility": "private", "slug": "daily-jp-news" }`。
 
 ## 音频
 
@@ -168,7 +211,7 @@ upsert_card ── status = published ──► 快照 latest.json
 
 前端按「当前界面语言 → `en` → 首个可用值」解析多语字段。
 
-音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的 `segments[].value`、`blank.answer`、`blank.choices`）保持纯字符串。面向学习者的文案（`composite@1` 的 `title`、`summary`、`notes`、`prompt`、`options[].label`、`blocks[].speaker/translation/terms`，以及 `transcript` 的 `speaker`、`translation`、`terms`）支持 `LocalizedText` / `LocalizedTerms`。
+音频原文（`transcript[].line`、`blocks[].text`、`cloze` 的 `segments[].value`、`blank.answer`、`blank.choices`）保持纯字符串。面向学习者的文案（频道的 `label`、`description`，`composite@1` 的 `title`、`summary`、`notes`、`prompt`、`options[].label`、`blocks[].speaker/translation/terms`，以及 `transcript` 的 `speaker`、`translation`、`terms`）支持 `LocalizedText` / `LocalizedTerms`。
 
 写入 `composite@1` 时，多语字段提供 `en`、`zh-CN`、`ja` 对象（至少包含 `en`）。传入列表之外的语言键时，`code` 为 `INVALID_TEMPLATE_DATA` 或 `INVALID_INPUT`。
 

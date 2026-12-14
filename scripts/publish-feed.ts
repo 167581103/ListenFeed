@@ -11,7 +11,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { FEED_ITEM_SELECT, toPublishableItem } from "../lib/published-item";
-import { buildSnapshots, type KnownPool, type SnapshotTarget } from "../lib/pool-snapshot";
+import {
+  buildSnapshots,
+  poolDescriptionFromRow,
+  poolLabelFromRow,
+  type KnownPool,
+  type SnapshotTarget,
+} from "../lib/pool-snapshot";
 import { getPool, query, closePool } from "./cms/db.js";
 // r2-client is plain ESM JS shared with the other ops scripts.
 // @ts-expect-error - no types for the .mjs helper; shapes are documented inline.
@@ -47,13 +53,14 @@ async function loadTargets(pageSize: number, catalogVersion: number): Promise<Sn
     slug: string;
     label: string;
     description: string | null;
-  }>("SELECT visibility, owner_id, slug, label, description FROM pools ORDER BY slug");
+    i18n: unknown;
+  }>("SELECT visibility, owner_id, slug, label, description, i18n FROM pools ORDER BY slug");
   const known: KnownPool[] = pools.rows.map((row) => ({
     visibility: row.visibility,
     ownerId: row.owner_id,
     slug: row.slug,
-    label: row.label,
-    description: row.description,
+    label: poolLabelFromRow(row),
+    description: poolDescriptionFromRow(row),
   }));
   return buildSnapshots({
     items: items.rows.map((row) => toPublishableItem(row)),
