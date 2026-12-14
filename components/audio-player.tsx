@@ -14,6 +14,7 @@ import {
   formatAudioTime,
   formatPlaybackRate,
   nextPlaybackRate,
+  redactedLineWidths,
   segmentIndexAtTime,
 } from "@/lib/audio-player";
 import { resolveLocalizedText } from "@/lib/i18n";
@@ -42,28 +43,28 @@ export function AudioPlayer({
   segments,
   fallbackDurationMs,
   isActive,
-  listeningOpen,
-  ccActive,
-  activeSentenceIndex,
+  transcriptViewOpen,
+  canToggleTranscript,
+  transcriptUnlocked,
   audio,
   onTogglePlay,
   onPrevSentence,
   onNextSentence,
   onSeek,
-  onToggleCc,
+  onToggleTranscript,
 }: {
   segments: ListeningSegment[];
   fallbackDurationMs: number;
   isActive: boolean;
-  listeningOpen: boolean;
-  ccActive: boolean;
-  activeSentenceIndex: number;
+  transcriptViewOpen: boolean;
+  canToggleTranscript: boolean;
+  transcriptUnlocked: boolean;
   audio: FeedAudioController;
   onTogglePlay: () => void;
   onPrevSentence: () => void;
   onNextSentence: () => void;
   onSeek: (timeMs: number, sentenceIndex: number) => void;
-  onToggleCc: () => void;
+  onToggleTranscript: () => void;
 }) {
   const { locale, t } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
@@ -101,9 +102,8 @@ export function AudioPlayer({
 
   const currentSentenceIdx = useMemo(() => {
     if (!hasSegments) return -1;
-    if (listeningOpen) return clampIndex(activeSentenceIndex, segments.length);
     return segmentIndexAtTime(segments, currentTimeMs);
-  }, [activeSentenceIndex, currentTimeMs, hasSegments, listeningOpen, segments]);
+  }, [currentTimeMs, hasSegments, segments]);
 
   const scrubSentenceIdx = useMemo(() => {
     if (!isScrubbingActive || !hasSegments) return -1;
@@ -345,8 +345,32 @@ export function AudioPlayer({
               style={{ transform: `translate3d(0, ${-previewOffsetPx}px, 0)` }}
             >
               {segments.map((seg, i) => {
-                const speaker = resolveLocalizedText(seg.speaker, locale);
                 const active = i === scrubSentenceIdx;
+                if (!transcriptUnlocked) {
+                  const widths = redactedLineWidths(seg.line);
+                  return (
+                    <li
+                      key={`${seg.startMs}-${i}`}
+                      ref={(el) => {
+                        lineRefs.current[i] = el;
+                      }}
+                      className={`scrub-preview-item redacted${active ? " active" : ""}`}
+                      aria-hidden="true"
+                    >
+                      <span className="scrub-redacted-bars">
+                        {widths.map((width, lineIdx) => (
+                          <span
+                            key={lineIdx}
+                            className="scrub-redacted-bar"
+                            style={{ width: `${width}%` }}
+                          />
+                        ))}
+                      </span>
+                    </li>
+                  );
+                }
+
+                const speaker = resolveLocalizedText(seg.speaker, locale);
                 return (
                   <li
                     key={`${seg.startMs}-${i}`}
@@ -456,16 +480,17 @@ export function AudioPlayer({
 
         <button
           type="button"
-          className={`player-btn player-cc${listeningOpen && ccActive ? " active" : ""}`}
-          onClick={onToggleCc}
-          disabled={!hasSegments}
-          aria-pressed={listeningOpen ? ccActive : undefined}
-          aria-label={listeningOpen ? t("surface.toggleTranscript") : t("surface.openListening")}
+          className={`player-btn player-transcript${transcriptViewOpen ? " active" : ""}`}
+          onClick={onToggleTranscript}
+          disabled={!canToggleTranscript}
+          aria-pressed={transcriptViewOpen}
+          aria-label={transcriptViewOpen ? t("surface.hideTranscript") : t("surface.showTranscript")}
         >
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
-            <path d="M10.5 10.2a2.1 2.1 0 1 0 0 3.6" />
-            <path d="M16.5 10.2a2.1 2.1 0 1 0 0 3.6" />
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="4.5" y="3.5" width="15" height="17" rx="2.5" />
+            <line x1="8.5" y1="8.5" x2="15.5" y2="8.5" />
+            <line x1="8.5" y1="12" x2="15.5" y2="12" />
+            <line x1="8.5" y1="15.5" x2="12.5" y2="15.5" />
           </svg>
         </button>
       </div>
@@ -476,11 +501,6 @@ export function AudioPlayer({
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
-}
-
-function clampIndex(index: number, length: number): number {
-  if (length <= 0) return -1;
-  return Math.min(Math.max(0, index), length - 1);
 }
 
 function triggerHaptic(ms: number): void {

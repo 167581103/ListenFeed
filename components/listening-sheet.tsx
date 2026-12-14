@@ -18,8 +18,9 @@ export function ListeningSheet({
   translationRevealed,
   notes,
   onClose,
+  onPrev,
   onReplay,
-  onRevealTranscript,
+  onPrimary,
   onRevealTranslation,
 }: {
   index: number;
@@ -29,8 +30,9 @@ export function ListeningSheet({
   translationRevealed: boolean;
   notes?: LocalizedText;
   onClose: () => void;
+  onPrev: () => void;
   onReplay: () => void;
-  onRevealTranscript: () => void;
+  onPrimary: () => void;
   onRevealTranslation: () => void;
 }) {
   const { locale, translationLocale, t } = useI18n();
@@ -39,6 +41,13 @@ export function ListeningSheet({
   const terms = segment ? resolveLocalizedTerms(segment.terms, translationLocale) : [];
   const localizedNotes = resolveLocalizedText(notes, translationLocale);
   const last = total > 0 && index === total - 1;
+  const primary = !segment
+    ? ""
+    : !revealed
+      ? t("listening.understood")
+      : last
+        ? t("listening.replayFull")
+        : t("listening.nextSentence");
   const barWidths = translation ? translationBarWidths(translation) : null;
 
   return (
@@ -50,33 +59,9 @@ export function ListeningSheet({
         {total > 0 && (
           <span className="card-id">{t("listening.sentenceProgress", { current: index + 1, total })}</span>
         )}
-        {segment ? (
-          <button type="button" className="account-entry" onClick={onReplay}>
-            {t("listening.replay")}
-          </button>
-        ) : (
-          <span aria-hidden="true" />
-        )}
       </header>
-
       <div className="listening-body">
         {!segment && <p className="stage-status">{t("listening.noTranscript")}</p>}
-
-        {segment && !revealed && (
-          <button
-            type="button"
-            className="listening-blind-card"
-            onClick={onRevealTranscript}
-          >
-            <span className="redacted-bars" aria-hidden="true">
-              <span className="redacted-bar" style={{ width: "86%" }} />
-              <span className="redacted-bar" style={{ width: "64%" }} />
-              <span className="redacted-bar translation" style={{ width: "48%" }} />
-            </span>
-            <span className="listening-blind-hint">{t("listening.blindHint")}</span>
-          </button>
-        )}
-
         {segment && revealed && (
           <div className="answer">
             {speaker && <p className="speaker">{speaker}</p>}
@@ -108,9 +93,23 @@ export function ListeningSheet({
             )}
           </div>
         )}
-
-        {revealed && last && localizedNotes && <p className="read-notes listening-notes">{localizedNotes}</p>}
+        {revealed && last && localizedNotes && <p className="read-notes">{localizedNotes}</p>}
       </div>
+      {segment && (
+        <div className="listening-actions">
+          <div className="listening-pair">
+            <button type="button" className="secondary-action" onClick={onPrev} disabled={index === 0}>
+              {t("listening.prevSentence")}
+            </button>
+            <button type="button" className="secondary-action" onClick={onPrimary}>
+              {primary}
+            </button>
+          </div>
+          <button type="button" className="primary-action" onClick={onReplay}>
+            {t("listening.replay")}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

@@ -17,8 +17,8 @@ export const ja: MessageCatalog = {
   "surface.prevSentence": "前の文",
   "surface.nextSentence": "次の文",
   "surface.seekAudio": "再生位置を移動",
-  "surface.openListening": "精聴・スクリプトを開く",
-  "surface.toggleTranscript": "スクリプトを表示/非表示",
+  "surface.showTranscript": "スクリプトを表示",
+  "surface.hideTranscript": "スクリプトを閉じる",
   "surface.replaySentence": "現在の文を再生",
   "surface.replayAudio": "音声をもう一度再生",
 
@@ -55,7 +55,6 @@ export const ja: MessageCatalog = {
   "listening.replayFull": "最初から再生",
   "listening.nextSentence": "次の文",
   "listening.replay": "もう一度",
-  "listening.blindHint": "ここか右下の CC を押してスクリプトを表示",
   "listening.revealTranslation": "タップして訳を表示",
 
   "account.closeLabel": "アカウントと設定を閉じる",

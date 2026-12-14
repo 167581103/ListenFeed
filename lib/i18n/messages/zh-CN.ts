@@ -15,8 +15,8 @@ export const zhCN = {
   "surface.prevSentence": "上一句",
   "surface.nextSentence": "下一句",
   "surface.seekAudio": "拖动切换音频进度",
-  "surface.openListening": "打开精听与原文",
-  "surface.toggleTranscript": "显示或隐藏原文",
+  "surface.showTranscript": "切换到文稿",
+  "surface.hideTranscript": "退出文稿",
   "surface.replaySentence": "重播当前句",
   "surface.replayAudio": "重播音频",
 
@@ -53,7 +53,6 @@ export const zhCN = {
   "listening.replayFull": "完整回听",
   "listening.nextSentence": "下一句",
   "listening.replay": "重播",
-  "listening.blindHint": "点击此处或右下角 CC 查看原文",
   "listening.revealTranslation": "点击显示译文",
 
   "account.closeLabel": "关闭账号与设置",

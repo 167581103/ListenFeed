@@ -64,3 +64,38 @@ export function adjacentSentenceIndex(
   const safeCurrent = Math.min(Math.max(0, currentIndex), segments.length - 1);
   return Math.min(Math.max(0, safeCurrent + direction), segments.length - 1);
 }
+
+/**
+ * Estimates 1..3 redacted placeholder bar widths (in %) proportional to the
+ * visual length of a sentence so locked scrub previews reflect sentence rhythm
+ * without revealing any characters.
+ */
+export function redactedLineWidths(text: string): number[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [42];
+
+  let visualLen = 0;
+  for (const ch of trimmed) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isWide =
+      (code >= 0x3000 && code <= 0x9fff) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xff00 && code <= 0xffef);
+    visualLen += isWide ? 1.7 : 1;
+  }
+
+  const lineCapacity = 34;
+  if (visualLen <= lineCapacity) {
+    return [Math.round(clamp(28 + (visualLen / lineCapacity) * 64, 34, 92))];
+  }
+  if (visualLen <= lineCapacity * 2) {
+    const rem = visualLen - lineCapacity;
+    return [94, Math.round(clamp(22 + (rem / lineCapacity) * 68, 28, 90))];
+  }
+  const rem = Math.min(lineCapacity, visualLen - lineCapacity * 2);
+  return [95, 90, Math.round(clamp(20 + (rem / lineCapacity) * 64, 26, 84))];
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}

@@ -17,8 +17,8 @@ export const en: MessageCatalog = {
   "surface.prevSentence": "Previous sentence",
   "surface.nextSentence": "Next sentence",
   "surface.seekAudio": "Scrub audio progress",
-  "surface.openListening": "Open sentence listening",
-  "surface.toggleTranscript": "Toggle transcript",
+  "surface.showTranscript": "Switch to transcript",
+  "surface.hideTranscript": "Exit transcript",
   "surface.replaySentence": "Replay current sentence",
   "surface.replayAudio": "Replay audio",
 
@@ -55,7 +55,6 @@ export const en: MessageCatalog = {
   "listening.replayFull": "Replay full audio",
   "listening.nextSentence": "Next",
   "listening.replay": "Replay",
-  "listening.blindHint": "Tap here or CC to reveal transcript",
   "listening.revealTranslation": "Tap to reveal translation",
 
   "account.closeLabel": "Close account and settings",

@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AlwaveCanvasRenderer } from "@apple-like-waves/canvas";
+import { CapsuleSpringFollower, CapsuleSpringSolver } from "@apple-like-waves/canvas";
 import { createSpectrumAnalyzer, type SpectrumAnalyzer } from "@apple-like-waves/core";
 
 const SPECTRUM_BANDS = 36;
 const CANVAS_HEIGHT_PX = 18;
+const BASE_THICKNESS_PX = 2.5;
+const BOTTOM_PADDING_PX = 1.5;
 const PCM_BUFFER_SIZE = 2048;
 const DEFAULT_SAMPLE_RATE = 48000;
 const PAUSE_SETTLE_MS = 650;
@@ -15,19 +17,64 @@ const UNPLAYED_COLOR = "#dedede";
 
 const ZERO_TARGETS = new Array<number>(SPECTRUM_BANDS).fill(0);
 
-function compressForProgressBar(raw: readonly number[], out: number[]): void {
+function compressRidgeTargets(raw: readonly number[], out: number[]): void {
   const len = Math.min(raw.length, out.length);
   for (let i = 0; i < len; i += 1) {
+    const u = len <= 1 ? 0.5 : i / (len - 1);
+    const edgeWindow = Math.pow(Math.sin(u * Math.PI), 0.35);
     const clamped = Math.min(1, Math.max(0, raw[i] ?? 0));
-    out[i] = Math.min(1, Math.pow(clamped, 1.12) * 0.58);
+    out[i] = Math.min(1, Math.pow(clamped, 1.1) * 0.62 * edgeWindow);
   }
 }
 
-function layoutForWidth(width: number): { capsuleWidth: number; capsuleSpacing: number } {
-  const safeWidth = Math.max(120, width);
-  const capsuleWidth = Math.min(4, Math.max(3, safeWidth / 100));
-  const capsuleSpacing = Math.max(2, (safeWidth - SPECTRUM_BANDS * capsuleWidth) / (SPECTRUM_BANDS - 1));
-  return { capsuleWidth, capsuleSpacing };
+function drawContinuousRidge(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  positions: readonly number[],
+  progress: number,
+): void {
+  ctx.clearRect(0, 0, width, height);
+  const clampedProgress = Math.min(1, Math.max(0, progress));
+  const splitX = width * clampedProgress;
+  const n = positions.length;
+  const baseY = height - BOTTOM_PADDING_PX;
+  const maxRise = Math.max(BASE_THICKNESS_PX + 1, height - BOTTOM_PADDING_PX - 1.5);
+
+  const pts: Array<{ x: number; y: number }> = new Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const x = n <= 1 ? 0 : (i / (n - 1)) * width;
+    const norm = Math.min(1, Math.max(0, positions[i] ?? 0));
+    const h = BASE_THICKNESS_PX + (maxRise - BASE_THICKNESS_PX) * norm;
+    pts[i] = { x, y: baseY - h };
+  }
+
+  const drawPass = (color: string, clipX: number, clipW: number) => {
+    if (clipW <= 0.25) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clipX, 0, clipW, height);
+    ctx.clip();
+
+    ctx.beginPath();
+    ctx.moveTo(0, baseY);
+    ctx.lineTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < n - 1; i += 1) {
+      const cx = (pts[i].x + pts[i + 1].x) * 0.5;
+      const cy = (pts[i].y + pts[i + 1].y) * 0.5;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, cx, cy);
+    }
+    ctx.lineTo(pts[n - 1].x, pts[n - 1].y);
+    ctx.lineTo(width, baseY);
+    ctx.closePath();
+
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  };
+
+  drawPass(UNPLAYED_COLOR, splitX, width - splitX);
+  drawPass(PLAYED_COLOR, 0, splitX);
 }
 
 export function SpectrumScrubber({
@@ -42,7 +89,15 @@ export function SpectrumScrubber({
   readSamples: (target: Float32Array) => number | null;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const rendererRef = useRef<AlwaveCanvasRenderer | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const cssSizeRef = useRef<{ width: number; height: number; dpr: number }>({
+    width: 320,
+    height: CANVAS_HEIGHT_PX,
+    dpr: 1,
+  });
+  const playSolverRef = useRef<CapsuleSpringSolver | null>(null);
+  const pauseSolverRef = useRef<CapsuleSpringSolver | null>(null);
+  const followerRef = useRef<CapsuleSpringFollower | null>(null);
   const analyzerRef = useRef<SpectrumAnalyzer | null>(null);
   const sampleRateRef = useRef<number>(DEFAULT_SAMPLE_RATE);
   const pcmBufferRef = useRef<Float32Array | null>(null);
@@ -58,52 +113,54 @@ export function SpectrumScrubber({
     readSamplesRef.current = readSamples;
   }, [playing, progress, readSamples]);
 
-  // Initialize Canvas renderer + ResizeObserver once per mount.
+  const paintFrame = (positions: readonly number[]) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    const { width, height, dpr } = cssSizeRef.current;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawContinuousRidge(ctx, width, height, positions, progressRef.current);
+    ctx.restore();
+  };
+
+  // Initialize Canvas, spring physics, and ResizeObserver once per mount.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctxRef.current = ctx;
 
-    const initialWidth = canvas.clientWidth || 320;
-    const { capsuleWidth, capsuleSpacing } = layoutForWidth(initialWidth);
+    const playSolver = CapsuleSpringSolver.fromDuration(0.3, 0.86);
+    const pauseSolver = CapsuleSpringSolver.fromDuration(0.45, 1.0);
+    const follower = new CapsuleSpringFollower(SPECTRUM_BANDS, pauseSolver);
+    playSolverRef.current = playSolver;
+    pauseSolverRef.current = pauseSolver;
+    followerRef.current = follower;
 
-    const renderer = new AlwaveCanvasRenderer(canvas, {
-      bandCount: SPECTRUM_BANDS,
-      capsuleWidth,
-      capsuleSpacing,
-      widthExpansion: 0.05,
-      maxHeightRatio: 0.9,
-      springDuration: 0.3,
-      springDamping: 0.86,
-      pauseDuration: 0.45,
-      pauseDamping: 1.0,
-      color: (index, count) => {
-        const ratio = progressRef.current;
-        if (ratio <= 0) return UNPLAYED_COLOR;
-        if (ratio >= 1) return PLAYED_COLOR;
-        return (index + 0.5) / count <= ratio ? PLAYED_COLOR : UNPLAYED_COLOR;
-      },
-    });
-
-    renderer.resize(initialWidth, CANVAS_HEIGHT_PX);
-    renderer.render(ZERO_TARGETS, 1 / 60, false);
-    rendererRef.current = renderer;
-
-    const applyResize = (width: number) => {
+    const syncCanvasSize = (width: number) => {
       if (width <= 0) return;
-      const layout = layoutForWidth(width);
-      renderer.capsuleWidth = layout.capsuleWidth;
-      renderer.capsuleSpacing = layout.capsuleSpacing;
-      renderer.resize(width, CANVAS_HEIGHT_PX);
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      cssSizeRef.current = { width, height: CANVAS_HEIGHT_PX, dpr };
+      const physW = Math.round(width * dpr);
+      const physH = Math.round(CANVAS_HEIGHT_PX * dpr);
+      if (canvas.width !== physW || canvas.height !== physH) {
+        canvas.width = physW;
+        canvas.height = physH;
+      }
       if (!playingRef.current) {
-        renderer.render(ZERO_TARGETS, 0, false);
+        paintFrame(follower.positions);
       }
     };
+
+    syncCanvasSize(canvas.clientWidth || 320);
+    paintFrame(ZERO_TARGETS);
 
     const observer =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver((entries) => {
             const width = entries[0]?.contentRect.width ?? canvas.clientWidth;
-            applyResize(width);
+            syncCanvasSize(width);
           })
         : null;
     observer?.observe(canvas);
@@ -114,24 +171,27 @@ export function SpectrumScrubber({
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      rendererRef.current = null;
+      ctxRef.current = null;
+      followerRef.current = null;
       analyzerRef.current = null;
     };
   }, []);
 
   // Re-paint static progress tint immediately when scrubbing or seeking while paused.
   useEffect(() => {
-    const renderer = rendererRef.current;
-    if (!renderer || (active && playing)) return;
+    const follower = followerRef.current;
+    if (!follower || (active && playing)) return;
     if (rafRef.current === null) {
-      renderer.render(ZERO_TARGETS, 0, false);
+      paintFrame(follower.positions);
     }
   }, [active, playing, progress]);
 
   // Run 60fps spectrum loop while playing, then smoothly settle springs on pause and stop.
   useEffect(() => {
-    const renderer = rendererRef.current;
-    if (!renderer) return;
+    const follower = followerRef.current;
+    const playSolver = playSolverRef.current;
+    const pauseSolver = pauseSolverRef.current;
+    if (!follower || !playSolver || !pauseSolver) return;
 
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
@@ -139,10 +199,12 @@ export function SpectrumScrubber({
     }
 
     if (!active) {
-      renderer.reset();
-      renderer.render(ZERO_TARGETS, 0, false);
+      follower.reset(0);
+      paintFrame(ZERO_TARGETS);
       return;
     }
+
+    follower.solver = playing ? playSolver : pauseSolver;
 
     if (!pcmBufferRef.current) {
       pcmBufferRef.current = new Float32Array(PCM_BUFFER_SIZE);
@@ -155,7 +217,7 @@ export function SpectrumScrubber({
           bandCount: SPECTRUM_BANDS,
           sampleRate,
           reactivity: 0.65,
-          inputGain: 0.82,
+          inputGain: 0.85,
         });
       }
       return analyzerRef.current;
@@ -175,19 +237,24 @@ export function SpectrumScrubber({
           const analyzer = ensureAnalyzer(sampleRate);
           analyzer.pushSamples(pcm);
           const rawTargets = analyzer.step(dt);
-          compressForProgressBar(rawTargets, scaledTargetsRef.current);
-          renderer.render(scaledTargetsRef.current, dt, true);
+          compressRidgeTargets(rawTargets, scaledTargetsRef.current);
+          const positions = follower.step(scaledTargetsRef.current, dt);
+          paintFrame(positions);
         } else {
-          renderer.render(ZERO_TARGETS, dt, false);
+          const positions = follower.step(ZERO_TARGETS, dt);
+          paintFrame(positions);
         }
         rafRef.current = window.requestAnimationFrame(frame);
         return;
       }
 
-      renderer.render(ZERO_TARGETS, dt, false);
-      if (now < settleDeadline) {
+      const positions = follower.step(ZERO_TARGETS, dt);
+      paintFrame(positions);
+      if (now < settleDeadline && !follower.isSettled(ZERO_TARGETS)) {
         rafRef.current = window.requestAnimationFrame(frame);
       } else {
+        follower.reset(0);
+        paintFrame(ZERO_TARGETS);
         rafRef.current = null;
       }
     };

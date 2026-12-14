@@ -7,6 +7,7 @@ import {
   nextPlaybackRate,
   normalizePlaybackRate,
   PLAYBACK_RATES,
+  redactedLineWidths,
   segmentIndexAtTime,
 } from "../lib/audio-player";
 import type { ListeningSegment } from "../lib/listening-segments";
@@ -58,7 +59,6 @@ test("segmentIndexAtTime maps timestamps including silence gaps and bounds", () 
   assert.equal(segmentIndexAtTime(sampleSegments, 0), 0);
   assert.equal(segmentIndexAtTime(sampleSegments, 500), 0);
   assert.equal(segmentIndexAtTime(sampleSegments, 2900), 0);
-  // Silent gap between segment 0 and segment 1 stays on segment 0.
   assert.equal(segmentIndexAtTime(sampleSegments, 3300), 0);
   assert.equal(segmentIndexAtTime(sampleSegments, 3600), 1);
   assert.equal(segmentIndexAtTime(sampleSegments, 9000), 2);
@@ -71,4 +71,21 @@ test("adjacentSentenceIndex moves backward and forward within bounds", () => {
   assert.equal(adjacentSentenceIndex(sampleSegments, 1, -1), 0);
   assert.equal(adjacentSentenceIndex(sampleSegments, 1, 1), 2);
   assert.equal(adjacentSentenceIndex(sampleSegments, 2, 1), 2);
+});
+
+test("redactedLineWidths scales bar count and width with sentence length", () => {
+  const shortBars = redactedLineWidths("Sounds good.");
+  const mediumBars = redactedLineWidths(
+    "Feb 10 works for design, as long as the copy is in by the end of January.",
+  );
+  const longBars = redactedLineWidths(
+    "We should review the quarterly breakdown with finance first, confirm all deliverables with design, and lock the schedule before Friday afternoon.",
+  );
+
+  assert.equal(shortBars.length, 1);
+  assert.equal(mediumBars.length, 3);
+  assert.equal(longBars.length, 3);
+  for (const w of [...shortBars, ...mediumBars, ...longBars]) {
+    assert.ok(w >= 26 && w <= 96, `unexpected bar width ${w}`);
+  }
 });

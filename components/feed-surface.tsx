@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adjacentSentenceIndex, segmentIndexAtTime } from "@/lib/audio-player";
 import { toCardInstance } from "@/lib/card-instance";
 import type { PublishedItem } from "@/lib/feed-types";
@@ -10,8 +10,7 @@ import { AudioPlayer } from "./audio-player";
 import { CardStage } from "./card-stage";
 import { useI18n } from "./i18n-provider";
 import { ListeningSheet } from "./listening-sheet";
-
-const SEGMENT_END_RESTART_MS = 300;
+import type { TranscriptStageState } from "./templates/composite/composite-template";
 
 export function FeedSurface({
   item,
@@ -39,10 +38,26 @@ export function FeedSurface({
     [item],
   );
   const indexRef = useRef(0);
-  const explicitJumpRef = useRef(false);
   const [index, setIndex] = useState(0);
-  const [ccOpen, setCcOpen] = useState(false);
+  const [understood, setUnderstood] = useState<number[]>([]);
+  const [listeningCompleted, setListeningCompleted] = useState(false);
   const [revealedTranslations, setRevealedTranslations] = useState<number[]>([]);
+  const [transcriptViewOpen, setTranscriptViewOpen] = useState(false);
+  const [stageState, setStageState] = useState<TranscriptStageState>({
+    canToggleView: false,
+    transcriptViewOpen: false,
+    unlocked: false,
+  });
+
+  const handleStageStateChange = useCallback((next: TranscriptStageState) => {
+    setStageState((prev) =>
+      prev.canToggleView === next.canToggleView &&
+      prev.transcriptViewOpen === next.transcriptViewOpen &&
+      prev.unlocked === next.unlocked
+        ? prev
+        : next,
+    );
+  }, []);
 
   const playSegment = (nextIndex: number) => {
     const segment = segments[nextIndex];
@@ -59,41 +74,17 @@ export function FeedSurface({
     audio.playFull();
   };
 
-  const resumePlayback = () => {
-    if (listeningOpen) {
-      if (audio.pausedAtSegmentEnd || audio.playBlocked) {
-        replaySentence();
-      } else {
-        audio.resume();
-      }
-      return;
-    }
-    audio.resume();
-  };
-
   const togglePlayback = () => {
     if (isActive && audio.playing) {
       audio.pause();
       return;
     }
-    resumePlayback();
+    audio.resume();
   };
 
   const enterListening = () => {
     if (segments.length === 0) return;
-    if (explicitJumpRef.current) {
-      explicitJumpRef.current = false;
-      playSegment(indexRef.current);
-      return;
-    }
-    const target =
-      isActive && audio.currentTimeMs > 0
-        ? segmentIndexAtTime(segments, audio.currentTimeMs)
-        : indexRef.current;
-    const clamped = clampSentenceIndex(target, segments.length);
-    indexRef.current = clamped;
-    setIndex(clamped);
-    playSegment(clamped);
+    playSegment(indexRef.current);
   };
 
   const leaveListening = () => {
@@ -133,22 +124,32 @@ export function FeedSurface({
 
   const jumpToSentence = (sentenceIndex: number) => {
     const next = clampSentenceIndex(sentenceIndex, segments.length);
-    explicitJumpRef.current = true;
     indexRef.current = next;
     setIndex(next);
     onOpenListening();
   };
 
-  const handleStepSentence = (direction: -1 | 1) => {
-    if (segments.length === 0) return;
-    if (listeningOpen) {
-      const target = adjacentSentenceIndex(segments, index, direction);
-      if (target < 0) return;
-      if (direction === 1 && target === index) return;
-      showSentence(target);
+  const onPrimary = () => {
+    if (understood.includes(index)) {
+      if (index >= segments.length - 1) {
+        if (segments.length > 0) setListeningCompleted(true);
+        replayFull();
+        return;
+      }
+      showSentence(index + 1);
       return;
     }
+    setUnderstood((current) => {
+      const next = current.includes(index) ? current : [...current, index];
+      if (segments.length > 0 && next.length >= segments.length) {
+        setListeningCompleted(true);
+      }
+      return next;
+    });
+  };
 
+  const handleStepSentence = (direction: -1 | 1) => {
+    if (segments.length === 0) return;
     const current = segmentIndexAtTime(segments, isActive ? audio.currentTimeMs : 0);
     const target = adjacentSentenceIndex(segments, current, direction);
     if (target < 0) return;
@@ -158,34 +159,25 @@ export function FeedSurface({
     audio.seek(segment.startMs, { segmentEndMs: null, autoplay: true });
   };
 
-  const handleSeek = (timeMs: number, sentenceIndex: number) => {
-    if (listeningOpen && segments.length > 0) {
-      const clamped = clampSentenceIndex(sentenceIndex, segments.length);
-      const seg = segments[clamped];
-      indexRef.current = clamped;
-      setIndex(clamped);
-      if (seg) {
-        const nearEnd = seg.endMs - timeMs < SEGMENT_END_RESTART_MS;
-        const startAt = timeMs < seg.startMs || nearEnd ? seg.startMs : timeMs;
-        audio.seek(startAt, { segmentEndMs: seg.endMs, autoplay: true });
-        return;
-      }
-    }
+  const handleSeek = (timeMs: number) => {
     audio.seek(timeMs, { segmentEndMs: null, autoplay: true });
   };
 
-  const handleToggleCc = () => {
-    if (segments.length === 0) return;
-    if (listeningOpen) {
-      setCcOpen((open) => !open);
-      return;
-    }
-    onOpenListening();
+  const handleToggleTranscript = () => {
+    if (!stageState.canToggleView) return;
+    setTranscriptViewOpen((open) => !open);
   };
 
+  const handleResetListening = useCallback(() => {
+    setUnderstood([]);
+    setListeningCompleted(false);
+  }, []);
+
+  const revealed = understood.includes(index);
   const translationRevealed = revealedTranslations.includes(index);
   const segment = segments[index] ?? null;
   const progress = isActive ? audio.progress : 0;
+  const transcriptUnlocked = stageState.unlocked || listeningCompleted;
 
   return (
     <article className="surface">
@@ -201,6 +193,11 @@ export function FeedSurface({
           <CardStage
             card={card}
             progress={progress}
+            transcriptViewOpen={transcriptViewOpen}
+            externalUnlocked={listeningCompleted}
+            onTranscriptViewChange={setTranscriptViewOpen}
+            onTranscriptStateChange={handleStageStateChange}
+            onResetListening={handleResetListening}
             onJumpToSentence={jumpToSentence}
             onPlaySentence={playSentence}
             onReplayFull={replayFull}
@@ -212,15 +209,18 @@ export function FeedSurface({
             index={index}
             total={segments.length}
             segment={segment}
-            revealed={ccOpen}
+            revealed={revealed}
             translationRevealed={translationRevealed}
             notes={item.notes}
             onClose={() => {
               leaveListening();
               onCloseListening();
             }}
+            onPrev={() => {
+              if (index > 0) showSentence(index - 1);
+            }}
             onReplay={replaySentence}
-            onRevealTranscript={() => setCcOpen(true)}
+            onPrimary={onPrimary}
             onRevealTranslation={() => {
               setRevealedTranslations((current) => (current.includes(index) ? current : [...current, index]));
             }}
@@ -228,22 +228,24 @@ export function FeedSurface({
         )}
       </div>
 
-      <div className="surface-player">
-        <AudioPlayer
-          segments={segments}
-          fallbackDurationMs={item.durationMs}
-          isActive={isActive}
-          listeningOpen={listeningOpen}
-          ccActive={ccOpen}
-          activeSentenceIndex={index}
-          audio={audio}
-          onTogglePlay={togglePlayback}
-          onPrevSentence={() => handleStepSentence(-1)}
-          onNextSentence={() => handleStepSentence(1)}
-          onSeek={handleSeek}
-          onToggleCc={handleToggleCc}
-        />
-      </div>
+      {!listeningOpen && (
+        <div className="surface-player">
+          <AudioPlayer
+            segments={segments}
+            fallbackDurationMs={item.durationMs}
+            isActive={isActive}
+            transcriptViewOpen={stageState.transcriptViewOpen}
+            canToggleTranscript={stageState.canToggleView}
+            transcriptUnlocked={transcriptUnlocked}
+            audio={audio}
+            onTogglePlay={togglePlayback}
+            onPrevSentence={() => handleStepSentence(-1)}
+            onNextSentence={() => handleStepSentence(1)}
+            onSeek={handleSeek}
+            onToggleTranscript={handleToggleTranscript}
+          />
+        </div>
+      )}
     </article>
   );
 }

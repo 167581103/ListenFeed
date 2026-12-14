@@ -24,12 +24,23 @@ import type {
 
 type StageView = "task" | "transcript";
 
+export type TranscriptStageState = {
+  canToggleView: boolean;
+  transcriptViewOpen: boolean;
+  unlocked: boolean;
+};
+
 export function CompositeTemplate({
   feedId,
   template,
   data,
   transcript,
   progress,
+  transcriptViewOpen,
+  externalUnlocked,
+  onTranscriptViewChange,
+  onTranscriptStateChange,
+  onResetListening,
   onJumpToSentence,
   onPlaySentence,
   onReplayFull,
@@ -39,6 +50,11 @@ export function CompositeTemplate({
   data: Record<string, unknown>;
   transcript: TranscriptLine[];
   progress: number;
+  transcriptViewOpen?: boolean;
+  externalUnlocked?: boolean;
+  onTranscriptViewChange?: (open: boolean) => void;
+  onTranscriptStateChange?: (state: TranscriptStageState) => void;
+  onResetListening?: () => void;
   onJumpToSentence?: (sentenceIndex: number) => void;
   onPlaySentence?: (sentenceIndex: number) => void;
   onReplayFull?: () => void;
@@ -52,7 +68,7 @@ export function CompositeTemplate({
   const hasTranscript = lines.length > 0 || Boolean(presentation.notes);
 
   const [initial] = useState(() => sanitizeSavedState(loadPracticeState(feedId), tasks));
-  const [view, setView] = useState<StageView>(() => (hasTasks ? "task" : "transcript"));
+  const [localView, setLocalView] = useState<StageView>(() => (hasTasks ? "task" : "transcript"));
   const [unlockedEarly, setUnlockedEarly] = useState(() => initial.unlockedEarly);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [step, setStep] = useState(() => initial.step);
@@ -68,11 +84,13 @@ export function CompositeTemplate({
     setLocks({ ...locks, [task.id]: true });
   }
 
+  const effectiveUnlockedEarly = unlockedEarly || Boolean(externalUnlocked);
+
   useEffect(() => {
     if (!hasTasks) return;
     const hasProgress =
       stepIndex > 0 ||
-      unlockedEarly ||
+      effectiveUnlockedEarly ||
       Object.keys(grades).length > 0 ||
       Object.keys(answers).length > 0 ||
       Object.keys(locks).length > 0;
@@ -82,25 +100,46 @@ export function CompositeTemplate({
       grades,
       answers,
       locks,
-      unlockedEarly,
+      unlockedEarly: effectiveUnlockedEarly,
     });
-  }, [answers, feedId, grades, hasTasks, locks, stepIndex, unlockedEarly]);
+  }, [answers, effectiveUnlockedEarly, feedId, grades, hasTasks, locks, stepIndex]);
 
   const revealed = !task || open || locks[task.id] === true || grades[task.id] !== undefined;
   const allDone = !hasTasks || tasks.every((item) => grades[item.id] !== undefined);
   const hasAnyGraded = Object.keys(grades).length > 0;
-  const transcriptLocked = hasTasks && !allDone && !unlockedEarly;
+  const unlocked = !hasTasks || allDone || effectiveUnlockedEarly;
+  const transcriptLocked = !unlocked;
   const grade = task ? grades[task.id] : undefined;
   const graded = grade !== undefined;
   const hasNext = stepIndex < tasks.length - 1;
   const focusIndex = task?.evidenceSentenceIndex;
   const showFocus = graded && grade === false && typeof focusIndex === "number" && focusIndex >= 0;
-  const activeView: StageView = !hasTasks ? "transcript" : view;
 
-  const toggleView = () => {
+  const isControlled = transcriptViewOpen !== undefined;
+  const activeView: StageView = !hasTasks
+    ? "transcript"
+    : isControlled
+      ? transcriptViewOpen
+        ? "transcript"
+        : "task"
+      : localView;
+
+  const setView = (next: StageView) => {
     setConfirmOpen(false);
-    setView((current) => (current === "transcript" ? "task" : "transcript"));
+    if (isControlled) {
+      onTranscriptViewChange?.(next === "transcript");
+    } else {
+      setLocalView(next);
+    }
   };
+
+  useEffect(() => {
+    onTranscriptStateChange?.({
+      canToggleView: hasTasks && hasTranscript,
+      transcriptViewOpen: activeView === "transcript",
+      unlocked,
+    });
+  }, [activeView, hasTasks, hasTranscript, onTranscriptStateChange, unlocked]);
 
   const handleReplayAndPractice = () => {
     clearPracticeState(feedId);
@@ -112,6 +151,7 @@ export function CompositeTemplate({
     setLocks({});
     setView("task");
     setAttempt((current) => current + 1);
+    onResetListening?.();
     onReplayFull?.();
   };
 
@@ -119,16 +159,6 @@ export function CompositeTemplate({
     <div className="template-composite">
       <div className="composite-header">
         <h2 className="question">{title}</h2>
-        {hasTasks && hasTranscript && (
-          <button
-            type="button"
-            className="composite-view-toggle"
-            aria-pressed={activeView === "transcript"}
-            onClick={toggleView}
-          >
-            {activeView === "transcript" ? t("composite.viewPractice") : t("composite.viewTranscript")}
-          </button>
-        )}
       </div>
 
       {presentation.summary && <p className="composite-summary">{presentation.summary}</p>}
