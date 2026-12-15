@@ -12,6 +12,7 @@ import { bucketFor, bucketName, findAudio, objectKey, presignPut, requireUploade
 import { one, rows, type Sql } from "./db";
 import { ApiError } from "./errors";
 import { deletePoolSnapshots, rebuildScope, relativePools, shortPrefix } from "./publish";
+import { syncUpsertGlossary } from "./vocab";
 
 type UploadTool = Extract<ParsedTool, { name: "create_audio_upload" }>;
 type UpsertTool = Extract<ParsedTool, { name: "upsert_card" }>;
@@ -239,21 +240,23 @@ export async function upsertCard(env: Env, sql: Sql, actor: Actor, tool: UpsertT
   );
 
   const poolIds = await resolvePools(sql, tool, ownerId);
+  const { tool: syncedTool, stats: vocabStats } = await syncUpsertGlossary(sql, ownerId, tool);
   const status = publishNow ? "published" : "reviewing";
-  const saved = await writeCard(sql, actor.id, ownerId, tool, String(audio.id), status);
-  await replaceChildren(sql, saved.id, tool, poolIds);
+  const saved = await writeCard(sql, actor.id, ownerId, syncedTool, String(audio.id), status);
+  await replaceChildren(sql, saved.id, syncedTool, poolIds);
   let publishedPools: string[] = [];
   if (publishNow) {
-    const rebuilt = await rebuildScope(env, sql, { visibility: tool.visibility, ownerId });
-    publishedPools = relativePools(rebuilt, tool.tags);
+    const rebuilt = await rebuildScope(env, sql, { visibility: syncedTool.visibility, ownerId });
+    publishedPools = relativePools(rebuilt, syncedTool.tags);
   }
   return {
     cardId: saved.id,
-    externalId: tool.externalId,
+    externalId: syncedTool.externalId,
     seq: saved.seq,
     version: saved.version,
     status,
     publishedPools,
+    ...(vocabStats ? { vocab: vocabStats } : {}),
   };
 }
 
