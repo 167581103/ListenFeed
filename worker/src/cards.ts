@@ -536,28 +536,37 @@ async function replaceChildren(sql: Sql, feedItemId: string, tool: UpsertTool, p
     const id = (option as { id?: string }).id;
     return typeof id === "string" && /^[a-z]$/.test(id);
   });
-  if (tool.templateId === "choice" && letterIds) {
+  if (tool.templateId === "choice" && letterIds && options.length > 0) {
+    const optValues: string[] = [];
+    const optParams: unknown[] = [];
+    let offset = 1;
     for (const [index, option] of options.entries()) {
       const row = option as { id: string; label: string };
-      await sql.query(
-        `INSERT INTO feed_options (feed_item_id, option_key, label, is_correct, position)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [feedItemId, row.id, row.label, row.id === tool.data.answerId, index],
-      );
+      optValues.push(`($${offset}, $${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4})`);
+      optParams.push(feedItemId, row.id, row.label, row.id === tool.data.answerId, index);
+      offset += 5;
     }
-  }
-  for (const [index, line] of tool.transcript.entries()) {
-    const i18nPayload: Record<string, unknown> = {};
-    if (isLocalizedMap(line.speaker)) i18nPayload.speaker = line.speaker;
-    if (isLocalizedMap(line.translation)) i18nPayload.translation = line.translation;
-    if (isLocalizedMap(line.terms)) i18nPayload.terms = line.terms;
-    const i18nJson = Object.keys(i18nPayload).length > 0 ? JSON.stringify(i18nPayload) : null;
-    const tokensJson = line.tokens && line.tokens.length > 0 ? JSON.stringify(line.tokens) : null;
     await sql.query(
-      `INSERT INTO transcript_lines
-         (feed_item_id, speaker_key, speaker_label, line, translation, terms, tokens, i18n, position, start_ms, end_ms)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11)`,
-      [
+      `INSERT INTO feed_options (feed_item_id, option_key, label, is_correct, position)
+       VALUES ${optValues.join(", ")}`,
+      optParams,
+    );
+  }
+  if (tool.transcript.length > 0) {
+    const lineValues: string[] = [];
+    const lineParams: unknown[] = [];
+    let offset = 1;
+    for (const [index, line] of tool.transcript.entries()) {
+      const i18nPayload: Record<string, unknown> = {};
+      if (isLocalizedMap(line.speaker)) i18nPayload.speaker = line.speaker;
+      if (isLocalizedMap(line.translation)) i18nPayload.translation = line.translation;
+      if (isLocalizedMap(line.terms)) i18nPayload.terms = line.terms;
+      const i18nJson = Object.keys(i18nPayload).length > 0 ? JSON.stringify(i18nPayload) : null;
+      const tokensJson = line.tokens && line.tokens.length > 0 ? JSON.stringify(line.tokens) : null;
+      lineValues.push(
+        `($${offset}, $${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}::jsonb, $${offset + 7}::jsonb, $${offset + 8}, $${offset + 9}, $${offset + 10})`,
+      );
+      lineParams.push(
         feedItemId,
         `l${index}`,
         resolveLocalizedText(line.speaker, DEFAULT_LOCALE),
@@ -569,11 +578,29 @@ async function replaceChildren(sql: Sql, feedItemId: string, tool: UpsertTool, p
         index,
         line.startMs ?? null,
         line.endMs ?? null,
-      ],
+      );
+      offset += 11;
+    }
+    await sql.query(
+      `INSERT INTO transcript_lines
+         (feed_item_id, speaker_key, speaker_label, line, translation, terms, tokens, i18n, position, start_ms, end_ms)
+       VALUES ${lineValues.join(", ")}`,
+      lineParams,
     );
   }
-  for (const poolId of poolIds) {
-    await sql.query("INSERT INTO feed_item_pools (feed_item_id, pool_id) VALUES ($1, $2)", [feedItemId, poolId]);
+  if (poolIds.length > 0) {
+    const poolValues: string[] = [];
+    const poolParams: unknown[] = [];
+    let offset = 1;
+    for (const poolId of poolIds) {
+      poolValues.push(`($${offset}, $${offset + 1})`);
+      poolParams.push(feedItemId, poolId);
+      offset += 2;
+    }
+    await sql.query(
+      `INSERT INTO feed_item_pools (feed_item_id, pool_id) VALUES ${poolValues.join(", ")}`,
+      poolParams,
+    );
   }
 }
 

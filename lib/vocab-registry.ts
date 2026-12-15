@@ -190,6 +190,50 @@ export async function lookupVocabEntries(
   return { language, results };
 }
 
+type NaturalKeyParts = {
+  lemma: string;
+  reading: string;
+  pos: PosCode;
+  homonymId: number;
+};
+
+type AliasToEnsure = {
+  vocabId: string;
+  visibility: VocabVisibility;
+  ownerId: string | null;
+  language: string;
+  text: string;
+  kind: "kana" | "orthography";
+};
+
+function naturalKeyString(parts: NaturalKeyParts): string {
+  return `${parts.lemma}\0${parts.reading}\0${parts.pos}\0${parts.homonymId}`;
+}
+
+function collectEntryAliases(row: VocabEntryRow, incomingLemma: string, out: Map<string, AliasToEnsure>): void {
+  if (row.reading !== "" && row.reading !== row.lemma) {
+    out.set(`${row.id}\0${row.reading}`, {
+      vocabId: row.id,
+      visibility: row.visibility,
+      ownerId: row.ownerId,
+      language: row.language,
+      text: row.reading,
+      kind: "kana",
+    });
+  }
+  const trimmedIncoming = incomingLemma.trim();
+  if (trimmedIncoming !== "" && trimmedIncoming !== row.lemma && trimmedIncoming !== row.reading) {
+    out.set(`${row.id}\0${trimmedIncoming}`, {
+      vocabId: row.id,
+      visibility: row.visibility,
+      ownerId: row.ownerId,
+      language: row.language,
+      text: trimmedIncoming,
+      kind: "orthography",
+    });
+  }
+}
+
 export async function syncGlossaryToRegistry(
   db: VocabDb,
   params: {
@@ -207,22 +251,287 @@ export async function syncGlossaryToRegistry(
   stats: { matched: number; created: number };
 }> {
   const language = normalizeLanguageCode(params.language);
+  const { visibility, ownerId } = params;
+  const glossaryEntries = Object.entries(params.glossary);
+
+  if (glossaryEntries.length === 0) {
+    return {
+      glossary: {},
+      transcript: params.transcript,
+      data: params.data,
+      stats: { matched: 0, created: 0 },
+    };
+  }
+
+  type ItemState = {
+    ref: string;
+    entry: GlossaryEntry;
+    lemma: string;
+    reading: string;
+    homonymId: number;
+    targetKey: NaturalKeyParts;
+    shadowPublic: VocabEntryRow | null;
+    resolved: VocabEntryRow | null;
+    directReuse: boolean;
+    wasCreated: boolean;
+    aligned?: GlossaryEntry;
+    senseMap?: number[];
+  };
+
+  const items: ItemState[] = glossaryEntries.map(([ref, entry]) => {
+    const lemma = entry.lemma.trim();
+    const reading = (entry.reading ?? "").trim();
+    const homonymId = normalizeHomonymId(entry.homonymId);
+    return {
+      ref,
+      entry,
+      lemma,
+      reading,
+      homonymId,
+      targetKey: { lemma, reading, pos: entry.pos, homonymId },
+      shadowPublic: null,
+      resolved: null,
+      directReuse: false,
+      wasCreated: false,
+    };
+  });
+
+  // 1. Bulk-load all explicitly referenced vocabIds in one query.
+  const requestedIds = [
+    ...new Set(
+      items
+        .map((item) => item.entry.vocabId)
+        .filter((id): id is string => typeof id === "string" && id !== ""),
+    ),
+  ];
+  const byIdMap = await findVocabByIds(db, requestedIds, ownerId);
+
+  for (const item of items) {
+    const vocabId = item.entry.vocabId;
+    if (!vocabId) continue;
+    const byId = byIdMap.get(vocabId);
+    if (!byId) {
+      throw new VocabSyncError(
+        400,
+        "INVALID_VOCAB_ID",
+        `glossary.${item.ref}.vocabId "${vocabId}" does not exist or is not accessible`,
+        { ref: item.ref, vocabId },
+      );
+    }
+    if (byId.language !== language || byId.pos !== item.entry.pos) {
+      throw new VocabSyncError(
+        400,
+        "INVALID_VOCAB_ID",
+        `glossary.${item.ref}.vocabId "${vocabId}" does not match language "${language}" and pos "${item.entry.pos}"`,
+        { ref: item.ref, vocabId, expectedLanguage: byId.language, expectedPos: byId.pos },
+      );
+    }
+    const isSameScope = byId.visibility === visibility && byId.ownerId === ownerId;
+    if (isSameScope) {
+      item.resolved = byId;
+      continue;
+    }
+    if (visibility === "private" && byId.visibility === "public") {
+      const merged = mergeVocabSenses(byId.senses, item.entry.senses);
+      const mergedForms = mergeFormOverrides(byId.forms, item.entry.forms);
+      if (!merged.changed && !mergedForms.changed) {
+        item.resolved = byId;
+        item.directReuse = true;
+        item.aligned = buildAlignedEntry(byId, byId.senses, byId.forms, byId.externalRef);
+        item.senseMap = merged.indexMap;
+        continue;
+      }
+      // Private card extends a public vocab entry; shadow under private scope.
+      item.shadowPublic = byId;
+      item.targetKey = {
+        lemma: byId.lemma,
+        reading: byId.reading,
+        pos: byId.pos,
+        homonymId: byId.homonymId,
+      };
+      continue;
+    }
+    throw new VocabSyncError(
+      403,
+      "FORBIDDEN_SCOPE",
+      `glossary.${item.ref}.vocabId "${vocabId}" belongs to a private scope and cannot be referenced by a public card`,
+      { ref: item.ref, vocabId },
+    );
+  }
+
+  // 2. Bulk-load existing rows in target scope by natural key (lemma = ANY(...)).
+  const naturalLookupLemmas = [
+    ...new Set(items.filter((item) => !item.resolved).map((item) => item.targetKey.lemma)),
+  ];
+  const byNaturalKey = await findVocabByLemmas(db, visibility, ownerId, language, naturalLookupLemmas);
+  for (const item of items) {
+    if (item.resolved) continue;
+    const hit = byNaturalKey.get(naturalKeyString(item.targetKey));
+    if (hit) item.resolved = hit;
+  }
+
+  // 3. Bulk-load alias matches for remaining homonymId === 0 non-shadow entries.
+  const aliasCandidates = items.filter(
+    (item) => !item.resolved && !item.shadowPublic && item.homonymId === 0,
+  );
+  if (aliasCandidates.length > 0) {
+    const aliasTexts = [...new Set(aliasCandidates.map((item) => item.lemma))];
+    const aliasMap = await findAliasMatchesBatch(db, visibility, ownerId, language, aliasTexts);
+    for (const item of aliasCandidates) {
+      const candidates = aliasMap.get(item.lemma) ?? [];
+      const matchingById = new Map<string, VocabEntryRow>();
+      for (const row of candidates) {
+        if (row.pos !== item.entry.pos) continue;
+        if (item.reading !== "" && row.reading !== "" && row.reading !== item.reading) continue;
+        matchingById.set(row.id, row);
+      }
+      if (matchingById.size === 1) {
+        item.resolved = [...matchingById.values()][0];
+      }
+    }
+  }
+
+  // 4. Bulk-insert all unresolved entries in a single statement.
+  const toInsert = items.filter((item) => !item.resolved);
+  if (toInsert.length > 0) {
+    const uniqueInserts = new Map<
+      string,
+      {
+        visibility: VocabVisibility;
+        ownerId: string | null;
+        language: string;
+        lemma: string;
+        reading: string;
+        pos: PosCode;
+        homonymId: number;
+        canonicalKey: string;
+        senses: LocalizedText[];
+        forms?: FormOverride[];
+        externalRef?: string;
+      }
+    >();
+
+    for (const item of toInsert) {
+      const key = naturalKeyString(item.targetKey);
+      if (uniqueInserts.has(key)) continue;
+      if (item.shadowPublic) {
+        const mergedSenses = mergeVocabSenses(item.shadowPublic.senses, item.entry.senses);
+        const mergedForms = mergeFormOverrides(item.shadowPublic.forms, item.entry.forms);
+        uniqueInserts.set(key, {
+          visibility,
+          ownerId,
+          language,
+          lemma: item.shadowPublic.lemma,
+          reading: item.shadowPublic.reading,
+          pos: item.shadowPublic.pos,
+          homonymId: item.shadowPublic.homonymId,
+          canonicalKey: item.shadowPublic.canonicalKey,
+          senses: mergedSenses.senses,
+          forms: mergedForms.forms,
+          externalRef: item.entry.externalRef ?? item.shadowPublic.externalRef,
+        });
+      } else {
+        const canonicalKey = deriveVocabKey(
+          language,
+          {
+            lemma: item.lemma,
+            reading: item.reading || undefined,
+            pos: item.entry.pos,
+            homonymId: item.homonymId,
+          },
+          { ignoreExistingKey: true },
+        );
+        uniqueInserts.set(key, {
+          visibility,
+          ownerId,
+          language,
+          lemma: item.lemma,
+          reading: item.reading,
+          pos: item.entry.pos,
+          homonymId: item.homonymId,
+          canonicalKey,
+          senses: item.entry.senses,
+          forms: item.entry.forms,
+          externalRef: item.entry.externalRef,
+        });
+      }
+    }
+
+    const insertedByKey = await insertVocabRowsBatch(db, [...uniqueInserts.values()]);
+    const claimedNewKeys = new Set<string>();
+    for (const item of toInsert) {
+      const key = naturalKeyString(item.targetKey);
+      const inserted = insertedByKey.get(key);
+      if (!inserted) throw new Error("Failed to upsert vocab entry");
+      item.resolved = inserted;
+      if (!inserted.existedBefore && !claimedNewKeys.has(key)) {
+        item.wasCreated = true;
+        claimedNewKeys.add(key);
+      }
+    }
+  }
+
+  // 5. Merge senses/forms/externalRef in memory (folding duplicate hits cleanly) and bulk-update changed rows.
+  const latestById = new Map<string, VocabEntryRow>();
+  const dirtyIds = new Set<string>();
+  const aliasesToEnsure = new Map<string, AliasToEnsure>();
+
+  for (const item of items) {
+    if (item.directReuse) continue;
+    const base = item.resolved!;
+    const current = latestById.get(base.id) ?? base;
+    const mergedSenses = mergeVocabSenses(current.senses, item.entry.senses);
+    const mergedForms = mergeFormOverrides(current.forms, item.entry.forms);
+    const nextExternalRef = current.externalRef ?? item.entry.externalRef;
+    const externalRefChanged = nextExternalRef !== current.externalRef;
+
+    const updated: VocabEntryRow = {
+      ...current,
+      senses: mergedSenses.senses,
+      forms: mergedForms.forms,
+      externalRef: nextExternalRef,
+    };
+    latestById.set(base.id, updated);
+
+    if (mergedSenses.changed || mergedForms.changed || externalRefChanged) {
+      dirtyIds.add(base.id);
+    }
+
+    collectEntryAliases(updated, item.lemma, aliasesToEnsure);
+    item.senseMap = mergedSenses.indexMap;
+  }
+
+  if (dirtyIds.size > 0) {
+    await updateVocabRowsBatch(
+      db,
+      [...dirtyIds].map((id) => latestById.get(id)!),
+    );
+  }
+
+  // 6. Bulk-insert all aliases in a single statement.
+  if (aliasesToEnsure.size > 0) {
+    await insertVocabAliasesBatch(db, [...aliasesToEnsure.values()]);
+  }
+
   const alignedGlossary: GlossaryMap = {};
   const refSenseMaps = new Map<string, number[]>();
   let matched = 0;
   let created = 0;
 
-  for (const [ref, entry] of Object.entries(params.glossary)) {
-    const outcome = await syncSingleEntry(db, {
-      visibility: params.visibility,
-      ownerId: params.ownerId,
-      language,
-      ref,
-      entry,
-    });
-    alignedGlossary[ref] = outcome.entry;
-    if (outcome.senseMap) refSenseMaps.set(ref, outcome.senseMap);
-    if (outcome.wasCreated) created += 1;
+  for (const item of items) {
+    if (item.directReuse) {
+      alignedGlossary[item.ref] = item.aligned!;
+    } else {
+      const finalRow = latestById.get(item.resolved!.id)!;
+      alignedGlossary[item.ref] = buildAlignedEntry(
+        finalRow,
+        finalRow.senses,
+        finalRow.forms,
+        finalRow.externalRef,
+      );
+    }
+    if (item.senseMap) refSenseMaps.set(item.ref, item.senseMap);
+    if (item.wasCreated) created += 1;
     else matched += 1;
   }
 
@@ -242,210 +551,40 @@ export async function syncGlossaryToRegistry(
   };
 }
 
-async function syncSingleEntry(
+async function findVocabByIds(
   db: VocabDb,
-  params: {
-    visibility: VocabVisibility;
-    ownerId: string | null;
-    language: string;
-    ref: string;
-    entry: GlossaryEntry;
-  },
-): Promise<{ entry: GlossaryEntry; senseMap?: number[]; wasCreated: boolean }> {
-  const { visibility, ownerId, language, ref, entry } = params;
-  const lemma = entry.lemma.trim();
-  const reading = (entry.reading ?? "").trim();
-  const homonymId = normalizeHomonymId(entry.homonymId);
-
-  let target: VocabEntryRow | null = null;
-
-  if (entry.vocabId) {
-    const byId = await findVocabById(db, entry.vocabId, ownerId);
-    if (!byId) {
-      throw new VocabSyncError(
-        400,
-        "INVALID_VOCAB_ID",
-        `glossary.${ref}.vocabId "${entry.vocabId}" does not exist or is not accessible`,
-        { ref, vocabId: entry.vocabId },
-      );
-    }
-    if (byId.language !== language || byId.pos !== entry.pos) {
-      throw new VocabSyncError(
-        400,
-        "INVALID_VOCAB_ID",
-        `glossary.${ref}.vocabId "${entry.vocabId}" does not match language "${language}" and pos "${entry.pos}"`,
-        { ref, vocabId: entry.vocabId, expectedLanguage: byId.language, expectedPos: byId.pos },
-      );
-    }
-    const isSameScope = byId.visibility === visibility && byId.ownerId === ownerId;
-    if (isSameScope) {
-      target = byId;
-    } else if (visibility === "private" && byId.visibility === "public") {
-      const merged = mergeVocabSenses(byId.senses, entry.senses);
-      const mergedForms = mergeFormOverrides(byId.forms, entry.forms);
-      const canReusePublicDirectly = !merged.changed && !mergedForms.changed;
-      if (canReusePublicDirectly) {
-        return {
-          entry: buildAlignedEntry(byId, byId.senses, byId.forms, byId.externalRef),
-          senseMap: merged.indexMap,
-          wasCreated: false,
-        };
-      }
-      // Private card adds custom senses/forms; shadow under private scope without mutating public vocab.
-      target = await findVocabByNaturalKey(
-        db,
-        visibility,
-        ownerId,
-        language,
-        byId.lemma,
-        byId.reading,
-        byId.pos,
-        byId.homonymId,
-      );
-      if (!target) {
-        const inserted = await insertVocabRow(db, {
-          visibility,
-          ownerId,
-          language,
-          lemma: byId.lemma,
-          reading: byId.reading,
-          pos: byId.pos,
-          homonymId: byId.homonymId,
-          canonicalKey: byId.canonicalKey,
-          senses: merged.senses,
-          forms: mergedForms.forms,
-          externalRef: entry.externalRef ?? byId.externalRef,
-        });
-        await ensureVocabAliases(db, inserted, lemma);
-        return {
-          entry: buildAlignedEntry(inserted, inserted.senses, inserted.forms, inserted.externalRef),
-          senseMap: merged.indexMap,
-          wasCreated: true,
-        };
-      }
-    } else {
-      throw new VocabSyncError(
-        403,
-        "FORBIDDEN_SCOPE",
-        `glossary.${ref}.vocabId "${entry.vocabId}" belongs to a private scope and cannot be referenced by a public card`,
-        { ref, vocabId: entry.vocabId },
-      );
-    }
-  }
-
-  if (!target) {
-    target = await findVocabByNaturalKey(db, visibility, ownerId, language, lemma, reading, entry.pos, homonymId);
-  }
-
-  if (!target && homonymId === 0) {
-    target = await findUniqueAliasMatch(db, visibility, ownerId, language, lemma, reading, entry.pos);
-  }
-
-  if (target) {
-    const mergedSenses = mergeVocabSenses(target.senses, entry.senses);
-    const mergedForms = mergeFormOverrides(target.forms, entry.forms);
-    const nextExternalRef = target.externalRef ?? entry.externalRef;
-    const externalRefChanged = nextExternalRef !== target.externalRef;
-
-    if (mergedSenses.changed || mergedForms.changed || externalRefChanged) {
-      await db.query(
-        `UPDATE vocab_entries
-            SET senses = $2::jsonb,
-                forms = $3::jsonb,
-                external_ref = $4,
-                updated_at = now()
-          WHERE id = $1`,
-        [
-          target.id,
-          JSON.stringify(mergedSenses.senses),
-          mergedForms.forms ? JSON.stringify(mergedForms.forms) : null,
-          nextExternalRef ?? null,
-        ],
-      );
-    }
-
-    await ensureVocabAliases(db, target, lemma);
-    return {
-      entry: buildAlignedEntry(target, mergedSenses.senses, mergedForms.forms, nextExternalRef),
-      senseMap: mergedSenses.indexMap,
-      wasCreated: false,
-    };
-  }
-
-  const canonicalKey = deriveVocabKey(
-    language,
-    { lemma, reading: reading || undefined, pos: entry.pos, homonymId },
-    { ignoreExistingKey: true },
-  );
-  const inserted = await insertVocabRow(db, {
-    visibility,
-    ownerId,
-    language,
-    lemma,
-    reading,
-    pos: entry.pos,
-    homonymId,
-    canonicalKey,
-    senses: entry.senses,
-    forms: entry.forms,
-    externalRef: entry.externalRef,
-  });
-
-  // Handle race where a concurrent upsert inserted the same natural key first.
-  const mergedSenses = mergeVocabSenses(inserted.senses, entry.senses);
-  const mergedForms = mergeFormOverrides(inserted.forms, entry.forms);
-  const nextExternalRef = inserted.externalRef ?? entry.externalRef;
-  if (mergedSenses.changed || mergedForms.changed || nextExternalRef !== inserted.externalRef) {
-    await db.query(
-      `UPDATE vocab_entries
-          SET senses = $2::jsonb,
-              forms = $3::jsonb,
-              external_ref = $4,
-              updated_at = now()
-        WHERE id = $1`,
-      [
-        inserted.id,
-        JSON.stringify(mergedSenses.senses),
-        mergedForms.forms ? JSON.stringify(mergedForms.forms) : null,
-        nextExternalRef ?? null,
-      ],
-    );
-  }
-
-  await ensureVocabAliases(db, inserted, lemma);
-  return {
-    entry: buildAlignedEntry(inserted, mergedSenses.senses, mergedForms.forms, nextExternalRef),
-    senseMap: mergedSenses.indexMap,
-    wasCreated: !inserted.existedBefore,
-  };
-}
-
-async function findVocabById(db: VocabDb, vocabId: string, ownerId: string | null): Promise<VocabEntryRow | null> {
+  vocabIds: string[],
+  ownerId: string | null,
+): Promise<Map<string, VocabEntryRow>> {
+  const out = new Map<string, VocabEntryRow>();
+  if (vocabIds.length === 0) return out;
   const found = await db.query(
     `SELECT id, visibility, owner_id, language, lemma, reading, pos,
             homonym_id, canonical_key, senses, forms, external_ref
        FROM vocab_entries
-      WHERE id = $1::uuid
+      WHERE id = ANY($1::uuid[])
         AND (
           (visibility = 'public' AND owner_id IS NULL)
           OR (visibility = 'private' AND owner_id IS NOT DISTINCT FROM $2::uuid)
-        )
-      LIMIT 1`,
-    [vocabId, ownerId],
+        )`,
+    [vocabIds, ownerId],
   );
-  return found[0] ? parseVocabRow(found[0]) : null;
+  for (const raw of found) {
+    const parsed = parseVocabRow(raw);
+    if (parsed) out.set(parsed.id, parsed);
+  }
+  return out;
 }
 
-async function findVocabByNaturalKey(
+async function findVocabByLemmas(
   db: VocabDb,
   visibility: VocabVisibility,
   ownerId: string | null,
   language: string,
-  lemma: string,
-  reading: string,
-  pos: PosCode,
-  homonymId: number,
-): Promise<VocabEntryRow | null> {
+  lemmas: string[],
+): Promise<Map<string, VocabEntryRow>> {
+  const out = new Map<string, VocabEntryRow>();
+  if (lemmas.length === 0) return out;
   const found = await db.query(
     `SELECT id, visibility, owner_id, language, lemma, reading, pos,
             homonym_id, canonical_key, senses, forms, external_ref
@@ -453,46 +592,47 @@ async function findVocabByNaturalKey(
       WHERE visibility = $1
         AND owner_id IS NOT DISTINCT FROM $2::uuid
         AND language = $3
-        AND lemma = $4
-        AND reading = $5
-        AND pos = $6
-        AND homonym_id = $7
-      LIMIT 1`,
-    [visibility, ownerId, language, lemma, reading, pos, homonymId],
+        AND lemma = ANY($4::text[])`,
+    [visibility, ownerId, language, lemmas],
   );
-  return found[0] ? parseVocabRow(found[0]) : null;
+  for (const raw of found) {
+    const parsed = parseVocabRow(raw);
+    if (parsed) out.set(naturalKeyString(parsed), parsed);
+  }
+  return out;
 }
 
-async function findUniqueAliasMatch(
+async function findAliasMatchesBatch(
   db: VocabDb,
   visibility: VocabVisibility,
   ownerId: string | null,
   language: string,
-  lemma: string,
-  reading: string,
-  pos: PosCode,
-): Promise<VocabEntryRow | null> {
+  aliasTexts: string[],
+): Promise<Map<string, VocabEntryRow[]>> {
+  const out = new Map<string, VocabEntryRow[]>();
+  if (aliasTexts.length === 0) return out;
   const found = await db.query(
-    `SELECT v.id, v.visibility, v.owner_id, v.language, v.lemma, v.reading, v.pos,
+    `SELECT a.alias_text, v.id, v.visibility, v.owner_id, v.language, v.lemma, v.reading, v.pos,
             v.homonym_id, v.canonical_key, v.senses, v.forms, v.external_ref
        FROM vocab_aliases a
        JOIN vocab_entries v ON v.id = a.vocab_id
       WHERE a.visibility = $1
         AND a.owner_id IS NOT DISTINCT FROM $2::uuid
         AND a.language = $3
-        AND a.alias_text = $4
-        AND v.pos = $5
-        AND ($6 = '' OR v.reading = '' OR v.reading = $6)
-      LIMIT 2`,
-    [visibility, ownerId, language, lemma, pos, reading],
+        AND a.alias_text = ANY($4::text[])`,
+    [visibility, ownerId, language, aliasTexts],
   );
-  if (found.length !== 1) return null;
-  return parseVocabRow(found[0]);
+  for (const raw of found) {
+    const parsed = parseVocabRow(raw);
+    const aliasText = typeof raw.alias_text === "string" ? raw.alias_text : "";
+    if (parsed && aliasText !== "") pushMultiMap(out, aliasText, parsed);
+  }
+  return out;
 }
 
-async function insertVocabRow(
+async function insertVocabRowsBatch(
   db: VocabDb,
-  row: {
+  rowsToInsert: {
     visibility: VocabVisibility;
     ownerId: string | null;
     language: string;
@@ -504,22 +644,19 @@ async function insertVocabRow(
     senses: LocalizedText[];
     forms?: FormOverride[];
     externalRef?: string;
-  },
-): Promise<VocabEntryRow & { existedBefore: boolean }> {
-  const inserted = await db.query(
-    `INSERT INTO vocab_entries (
-       visibility, owner_id, language, lemma, reading, pos, homonym_id,
-       canonical_key, senses, forms, external_ref
-     ) VALUES (
-       $1, $2::uuid, $3, $4, $5, $6, $7,
-       $8, $9::jsonb, $10::jsonb, $11
-     )
-     ON CONFLICT (visibility, owner_id, language, lemma, reading, pos, homonym_id)
-     DO UPDATE SET updated_at = vocab_entries.updated_at
-     RETURNING id, visibility, owner_id, language, lemma, reading, pos,
-               homonym_id, canonical_key, senses, forms, external_ref,
-               (xmax <> 0) AS existed_before`,
-    [
+  }[],
+): Promise<Map<string, VocabEntryRow & { existedBefore: boolean }>> {
+  const out = new Map<string, VocabEntryRow & { existedBefore: boolean }>();
+  if (rowsToInsert.length === 0) return out;
+
+  const valuesSql: string[] = [];
+  const params: unknown[] = [];
+  let offset = 1;
+  for (const row of rowsToInsert) {
+    valuesSql.push(
+      `($${offset}, $${offset + 1}::uuid, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}::jsonb, $${offset + 9}::jsonb, $${offset + 10})`,
+    );
+    params.push(
       row.visibility,
       row.ownerId,
       row.language,
@@ -531,30 +668,82 @@ async function insertVocabRow(
       JSON.stringify(row.senses),
       row.forms && row.forms.length > 0 ? JSON.stringify(row.forms) : null,
       row.externalRef ?? null,
-    ],
+    );
+    offset += 11;
+  }
+
+  const inserted = await db.query(
+    `INSERT INTO vocab_entries (
+       visibility, owner_id, language, lemma, reading, pos, homonym_id,
+       canonical_key, senses, forms, external_ref
+     ) VALUES ${valuesSql.join(", ")}
+     ON CONFLICT (visibility, owner_id, language, lemma, reading, pos, homonym_id)
+     DO UPDATE SET updated_at = vocab_entries.updated_at
+     RETURNING id, visibility, owner_id, language, lemma, reading, pos,
+               homonym_id, canonical_key, senses, forms, external_ref,
+               (xmax <> 0) AS existed_before`,
+    params,
   );
-  const parsed = inserted[0] ? parseVocabRow(inserted[0]) : null;
-  if (!parsed) throw new Error("Failed to upsert vocab entry");
-  return { ...parsed, existedBefore: Boolean(inserted[0]?.existed_before) };
+
+  for (const raw of inserted) {
+    const parsed = parseVocabRow(raw);
+    if (parsed) {
+      out.set(naturalKeyString(parsed), {
+        ...parsed,
+        existedBefore: Boolean(raw.existed_before),
+      });
+    }
+  }
+  return out;
 }
 
-async function ensureVocabAliases(db: VocabDb, row: VocabEntryRow, incomingLemma: string): Promise<void> {
-  const aliases: { text: string; kind: "kana" | "orthography" }[] = [];
-  if (row.reading !== "" && row.reading !== row.lemma) {
-    aliases.push({ text: row.reading, kind: "kana" });
-  }
-  const trimmedIncoming = incomingLemma.trim();
-  if (trimmedIncoming !== "" && trimmedIncoming !== row.lemma && trimmedIncoming !== row.reading) {
-    aliases.push({ text: trimmedIncoming, kind: "orthography" });
-  }
-  for (const alias of aliases) {
-    await db.query(
-      `INSERT INTO vocab_aliases (vocab_id, visibility, owner_id, language, alias_text, alias_kind)
-       VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6)
-       ON CONFLICT (vocab_id, alias_text) DO NOTHING`,
-      [row.id, row.visibility, row.ownerId, row.language, alias.text, alias.kind],
+async function updateVocabRowsBatch(db: VocabDb, rowsToUpdate: VocabEntryRow[]): Promise<void> {
+  if (rowsToUpdate.length === 0) return;
+  const valuesSql: string[] = [];
+  const params: unknown[] = [];
+  let offset = 1;
+  for (const row of rowsToUpdate) {
+    valuesSql.push(`($${offset}::uuid, $${offset + 1}::text, $${offset + 2}::text, $${offset + 3}::text)`);
+    params.push(
+      row.id,
+      JSON.stringify(row.senses),
+      row.forms && row.forms.length > 0 ? JSON.stringify(row.forms) : null,
+      row.externalRef ?? null,
     );
+    offset += 4;
   }
+
+  await db.query(
+    `UPDATE vocab_entries AS v
+        SET senses = u.senses::jsonb,
+            forms = u.forms::jsonb,
+            external_ref = u.external_ref,
+            updated_at = now()
+       FROM (VALUES ${valuesSql.join(", ")}) AS u(id, senses, forms, external_ref)
+      WHERE v.id = u.id`,
+    params,
+  );
+}
+
+async function insertVocabAliasesBatch(db: VocabDb, aliases: AliasToEnsure[]): Promise<void> {
+  if (aliases.length === 0) return;
+  const valuesSql: string[] = [];
+  const params: unknown[] = [];
+  let offset = 1;
+  for (const alias of aliases) {
+    valuesSql.push(
+      `($${offset}::uuid, $${offset + 1}, $${offset + 2}::uuid, $${offset + 3}, $${offset + 4}, $${offset + 5})`,
+    );
+    params.push(alias.vocabId, alias.visibility, alias.ownerId, alias.language, alias.text, alias.kind);
+    offset += 6;
+  }
+
+  await db.query(
+    `INSERT INTO vocab_aliases (vocab_id, visibility, owner_id, language, alias_text, alias_kind)
+     VALUES ${valuesSql.join(", ")}
+     ON CONFLICT (vocab_id, alias_text) DO NOTHING`,
+    params,
+  );
 }
 
 function buildAlignedEntry(
