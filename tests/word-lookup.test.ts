@@ -14,10 +14,77 @@ import {
   resolveFormLabel,
   resolvePosLabel,
   type GlossaryEntry,
+  type GlossaryMap,
+  type TextToken,
 } from "../lib/word-lookup";
-import { WORD_LOOKUP_PREVIEW_ITEM } from "../lib/word-lookup-preview-data";
 
 const audioAssetId = "11111111-1111-1111-1111-111111111111";
+
+const SAMPLE_CARD_DATA = {
+  title: { en: "Winter Scenery", "zh-CN": "冬日雪景", ja: "冬の景色" },
+  presentation: { kind: "article", blocks: [] },
+  tasks: [],
+};
+
+const SAMPLE_GLOSSARY: GlossaryMap = {
+  fuyu: { lemma: "冬", reading: "ふゆ", pos: "noun", senses: [{ "zh-CN": "冬天", en: "winter" }] },
+  ni: {
+    lemma: "に",
+    reading: "に",
+    pos: "particle",
+    senses: [
+      { "zh-CN": "表示变化的结果", en: "marks result of change" },
+      { "zh-CN": "表示附着位置", en: "marks location" },
+    ],
+  },
+  naru: {
+    lemma: "なる",
+    reading: "なる",
+    pos: "v5r",
+    senses: [
+      { "zh-CN": "变成", en: "to become" },
+      { "zh-CN": "到了（季节）", en: "to reach (a season)" },
+    ],
+  },
+  to: { lemma: "と", reading: "と", pos: "particle", senses: [{ "zh-CN": "一……就……", en: "when" }] },
+  michi: { lemma: "道", reading: "みち", pos: "noun", senses: [{ "zh-CN": "道路", en: "road" }] },
+  ya: { lemma: "や", reading: "や", pos: "particle", senses: [{ "zh-CN": "……和……", en: "and" }] },
+  ki: { lemma: "木", reading: "き", pos: "noun", senses: [{ "zh-CN": "树", en: "tree" }] },
+  eda: { lemma: "枝", reading: "えだ", pos: "noun", senses: [{ "zh-CN": "树枝", en: "branch" }] },
+  yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ "zh-CN": "雪", en: "snow" }] },
+  tsumoru: { lemma: "積もる", reading: "つもる", pos: "v5r", senses: [{ "zh-CN": "堆积", en: "to pile up" }] },
+  totemo: { lemma: "とても", reading: "とても", pos: "adverb", senses: [{ "zh-CN": "非常", en: "very" }] },
+  fushigi: { lemma: "不思議", reading: "ふしぎ", pos: "adj-na", senses: [{ "zh-CN": "奇妙", en: "magical" }] },
+  kirei: { lemma: "綺麗", reading: "きれい", pos: "adj-na", senses: [{ "zh-CN": "美丽", en: "beautiful" }] },
+  keshiki: { lemma: "景色", reading: "けしき", pos: "noun", senses: [{ "zh-CN": "景色", en: "scenery" }] },
+};
+
+const SAMPLE_LINE = "冬になると、道や木のえだに雪がつもって、とてもふしぎで、きれいなけしきになります。";
+const SAMPLE_TOKENS: TextToken[] = [
+  { text: "冬", ref: "fuyu", senseIndex: 0 },
+  { text: "に", ref: "ni", senseIndex: 0 },
+  { text: "なる", ref: "naru", formId: "dict", senseIndex: 1 },
+  { text: "と", ref: "to", senseIndex: 0 },
+  { text: "、" },
+  { text: "道", ref: "michi", senseIndex: 0 },
+  { text: "や", ref: "ya", senseIndex: 0 },
+  { text: "木", ref: "ki", senseIndex: 0 },
+  { text: "の", clickable: false },
+  { text: "えだ", ref: "eda", senseIndex: 0 },
+  { text: "に", ref: "ni", senseIndex: 1 },
+  { text: "雪", ref: "yuki", senseIndex: 0 },
+  { text: "が", clickable: false },
+  { text: "つもって", ref: "tsumoru", formId: "te", senseIndex: 0 },
+  { text: "、" },
+  { text: "とても", ref: "totemo", senseIndex: 0 },
+  { text: "ふしぎで", ref: "fushigi", formId: "na_de", senseIndex: 0 },
+  { text: "、" },
+  { text: "きれいな", ref: "kirei", formId: "na_rentai", senseIndex: 0 },
+  { text: "けしき", ref: "keshiki", senseIndex: 0 },
+  { text: "に", ref: "ni", senseIndex: 0 },
+  { text: "なります", ref: "naru", formId: "masu", senseIndex: 0 },
+  { text: "。" },
+];
 
 test("buildConjugations generates deterministic fixed-order Japanese conjugations", () => {
   const tsumoru: GlossaryEntry = {
@@ -134,18 +201,27 @@ test("resolveExternalDictionary maps language and translationLocale using lemma"
   );
 });
 
-test("preview Japanese winter scenery card passes strict MCP upsert_card validation", () => {
+test("Japanese winter scenery card passes strict MCP upsert_card validation", () => {
   const parsed = parseToolCall("upsert_card", {
-    externalId: WORD_LOOKUP_PREVIEW_ITEM.id,
+    externalId: "jp-winter-scenery",
     visibility: "private",
     tags: ["n5"],
     templateId: "composite",
     templateVersion: 1,
     audioAssetId,
-    data: WORD_LOOKUP_PREVIEW_ITEM.data,
-    transcript: WORD_LOOKUP_PREVIEW_ITEM.transcript,
-    glossary: WORD_LOOKUP_PREVIEW_ITEM.glossary,
-    features: WORD_LOOKUP_PREVIEW_ITEM.features,
+    data: SAMPLE_CARD_DATA,
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: SAMPLE_LINE,
+        translation: "When winter comes, snow piles up on roads and branches.",
+        tokens: SAMPLE_TOKENS,
+        startMs: 0,
+        endMs: 9000,
+      },
+    ],
+    glossary: SAMPLE_GLOSSARY,
+    features: { language: "ja", locale: "ja-JP", level: "A1" },
   });
   assert.equal(parsed.ok, true, JSON.stringify(parsed));
   if (!parsed.ok || parsed.tool.name !== "upsert_card") return;
@@ -253,17 +329,17 @@ test("published item, snapshot, and card instance preserve glossary and transcri
     visibility: "private",
     template_id: "composite",
     template_version: 1,
-    card_data: WORD_LOOKUP_PREVIEW_ITEM.data,
-    glossary: WORD_LOOKUP_PREVIEW_ITEM.glossary,
+    card_data: SAMPLE_CARD_DATA,
+    glossary: SAMPLE_GLOSSARY,
     options: [],
     answer_id: "",
     transcript: [
       {
         speaker: "Narrator",
-        line: WORD_LOOKUP_PREVIEW_ITEM.transcript[0].line,
+        line: SAMPLE_LINE,
         translation: "Winter snow.",
         terms: [],
-        tokens: WORD_LOOKUP_PREVIEW_ITEM.transcript[0].tokens,
+        tokens: SAMPLE_TOKENS,
         startMs: 0,
         endMs: 5000,
       },
@@ -273,7 +349,7 @@ test("published item, snapshot, and card instance preserve glossary and transcri
 
   const snap = snapshotItem(publishable);
   assert.ok(snap.glossary?.tsumoru);
-  assert.equal(snap.transcript[0].tokens?.length, WORD_LOOKUP_PREVIEW_ITEM.transcript[0].tokens?.length);
+  assert.equal(snap.transcript[0].tokens?.length, SAMPLE_TOKENS.length);
 
   const card = toCardInstance(snap);
   assert.equal(card.language, "ja");

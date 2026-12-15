@@ -11,6 +11,7 @@ export type SelectedWord = {
   tokenKey: string;
   token: TextToken;
   entry: GlossaryEntry;
+  anchorElement: HTMLElement;
 };
 
 export function TokenizedSentence({
@@ -47,8 +48,12 @@ export function TokenizedSentence({
             type="button"
             className={active ? "word-token active" : "word-token"}
             aria-pressed={active}
-            onClick={() => {
-              onSelectWord(active ? null : { tokenKey, token, entry });
+            onClick={(event) => {
+              onSelectWord(
+                active
+                  ? null
+                  : { tokenKey, token, entry, anchorElement: event.currentTarget },
+              );
             }}
           >
             {token.text}
