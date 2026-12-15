@@ -1,10 +1,13 @@
-// Backfill vocab_entries and vocab_aliases from existing feed_items.glossary rows,
-// and write canonical vocabId / key + remapped senseIndex back to each card.
+// Backfill vocab_entries, vocab_aliases, and vocab_occurrences from existing
+// feed_items.glossary rows, and write canonical vocabId / key + remapped
+// senseIndex back to each card.
 //
 // Safe and idempotent to re-run:
 //   npm run vocab:backfill
 //   npm run vocab:backfill -- --dry-run
 import type { TranscriptLine } from "../../lib/feed-types";
+import { isLocalizedMap, type LocalizedText } from "../../lib/i18n";
+import { replaceVocabOccurrences } from "../../lib/vocab-occurrences";
 import { syncGlossaryToRegistry, type VocabDb } from "../../lib/vocab-registry";
 import type { GlossaryMap, TextToken } from "../../lib/word-lookup";
 import { closePool, getPool, query } from "./db.js";
@@ -36,6 +39,7 @@ async function main() {
   console.log(`Found ${cards.rows.length} card(s) with glossary${dryRun ? " [dry-run]" : ""}.`);
   let totalMatched = 0;
   let totalCreated = 0;
+  let totalOccurrences = 0;
 
   for (const card of cards.rows) {
     const glossary = card.glossary;
@@ -45,21 +49,36 @@ async function main() {
       position: number;
       speaker_label: string;
       line: string;
+      translation: string | null;
+      i18n: Record<string, unknown> | null;
       tokens: TextToken[] | null;
+      start_ms: number | null;
+      end_ms: number | null;
     }>(
-      `SELECT position, speaker_label, line, tokens
+      `SELECT position, speaker_label, line, translation, i18n, tokens, start_ms, end_ms
          FROM transcript_lines
         WHERE feed_item_id = $1
         ORDER BY position ASC`,
       [card.id],
     );
 
-    const transcript: TranscriptLine[] = lineRows.rows.map((row) => ({
-      speaker: row.speaker_label,
-      line: row.line,
-      terms: [],
-      ...(Array.isArray(row.tokens) && row.tokens.length > 0 ? { tokens: row.tokens } : {}),
-    }));
+    const transcript: TranscriptLine[] = lineRows.rows.map((row) => {
+      const i18nTranslation = row.i18n?.translation;
+      const translation: LocalizedText | undefined = isLocalizedMap(i18nTranslation)
+        ? (i18nTranslation as LocalizedText)
+        : typeof row.translation === "string" && row.translation !== ""
+          ? row.translation
+          : undefined;
+      return {
+        speaker: row.speaker_label,
+        line: row.line,
+        ...(translation !== undefined ? { translation } : {}),
+        terms: [],
+        ...(Array.isArray(row.tokens) && row.tokens.length > 0 ? { tokens: row.tokens } : {}),
+        ...(typeof row.start_ms === "number" ? { startMs: row.start_ms } : {}),
+        ...(typeof row.end_ms === "number" ? { endMs: row.end_ms } : {}),
+      };
+    });
 
     if (dryRun) {
       console.log(
@@ -101,11 +120,20 @@ async function main() {
         }
       }
 
+      const { count: occurrenceCount } = await replaceVocabOccurrences(vocabDb, {
+        feedItemId: card.id,
+        visibility: card.visibility,
+        ownerId: card.owner_id,
+        glossary: synced.glossary,
+        transcript: synced.transcript,
+      });
+
       await query("COMMIT");
       totalMatched += synced.stats.matched;
       totalCreated += synced.stats.created;
+      totalOccurrences += occurrenceCount;
       console.log(
-        `Synced ${card.visibility}:${card.external_id} (created=${synced.stats.created}, matched=${synced.stats.matched})`,
+        `Synced ${card.visibility}:${card.external_id} (created=${synced.stats.created}, matched=${synced.stats.matched}, occurrences=${occurrenceCount})`,
       );
     } catch (error) {
       await query("ROLLBACK");
@@ -113,7 +141,9 @@ async function main() {
     }
   }
 
-  console.log(`Backfill complete (created=${totalCreated}, matched=${totalMatched}).`);
+  console.log(
+    `Backfill complete (created=${totalCreated}, matched=${totalMatched}, occurrences=${totalOccurrences}).`,
+  );
   await closePool();
 }
 
