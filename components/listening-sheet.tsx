@@ -2,7 +2,9 @@
 
 import { resolveLocalizedTerms, resolveLocalizedText, type LocalizedText } from "@/lib/i18n";
 import type { ListeningSegment } from "@/lib/listening-segments";
+import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
+import { TokenizedSentence, type SelectedWord } from "./tokenized-sentence";
 
 function translationBarWidths(text: string): { first: number; second: number | null } {
   const first = Math.min(92, Math.max(46, 42 + (text.length % 44)));
@@ -14,9 +16,12 @@ export function ListeningSheet({
   index,
   total,
   segment,
+  glossary,
+  activeWordKey,
   revealed,
   translationRevealed,
   notes,
+  onSelectWord,
   onClose,
   onPrev,
   onReplay,
@@ -26,9 +31,12 @@ export function ListeningSheet({
   index: number;
   total: number;
   segment: ListeningSegment | null;
+  glossary?: GlossaryMap;
+  activeWordKey?: string | null;
   revealed: boolean;
   translationRevealed: boolean;
   notes?: LocalizedText;
+  onSelectWord?: (selection: SelectedWord | null) => void;
   onClose: () => void;
   onPrev: () => void;
   onReplay: () => void;
@@ -65,7 +73,14 @@ export function ListeningSheet({
         {segment && revealed && (
           <div className="answer">
             {speaker && <p className="speaker">{speaker}</p>}
-            <p className="sentence-line">{segment.line}</p>
+            <TokenizedSentence
+              text={segment.line}
+              tokens={segment.tokens}
+              glossary={glossary}
+              sentenceKey={`listening-${index}`}
+              activeWordKey={activeWordKey}
+              onSelectWord={onSelectWord}
+            />
             {translation &&
               (translationRevealed ? (
                 <p className="translation">{translation}</p>

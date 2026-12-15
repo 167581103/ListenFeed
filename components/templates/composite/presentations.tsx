@@ -1,6 +1,8 @@
 "use client";
 
+import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "../../i18n-provider";
+import { TokenizedSentence, type SelectedWord } from "../../tokenized-sentence";
 import type {
   PresentationBlock,
   PresentationKind,
@@ -21,11 +23,17 @@ function BlockList({
   lines,
   locked,
   dialogue,
+  glossary,
+  activeWordKey,
+  onSelectWord,
   onRequestReveal,
 }: {
   lines: PresentationBlock[];
   locked: boolean;
   dialogue?: boolean;
+  glossary?: GlossaryMap;
+  activeWordKey?: string | null;
+  onSelectWord?: (selection: SelectedWord | null) => void;
   onRequestReveal: () => void;
 }) {
   const { t } = useI18n();
@@ -67,7 +75,14 @@ function BlockList({
 
         const copy = (
           <>
-            <p className="sentence-line">{block.text}</p>
+            <TokenizedSentence
+              text={block.text}
+              tokens={block.tokens}
+              glossary={glossary}
+              sentenceKey={`presentation-${index}`}
+              activeWordKey={activeWordKey}
+              onSelectWord={onSelectWord}
+            />
             {block.translation && <p className="translation">{block.translation}</p>}
             {block.terms && block.terms.length > 0 && (
               <ul className="terms">
@@ -105,6 +120,9 @@ function PresentationFrame({
   locked,
   confirmOpen,
   dialogue,
+  glossary,
+  activeWordKey,
+  onSelectWord,
   onRequestReveal,
   onConfirmReveal,
   onCancelReveal,
@@ -133,6 +151,9 @@ function PresentationFrame({
           lines={lines}
           locked={locked}
           dialogue={dialogue}
+          glossary={glossary}
+          activeWordKey={activeWordKey}
+          onSelectWord={onSelectWord}
           onRequestReveal={onRequestReveal}
         />
       )}

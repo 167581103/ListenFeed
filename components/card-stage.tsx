@@ -6,12 +6,15 @@ import type { CardInstance } from "@/lib/card-instance";
 import { useI18n } from "./i18n-provider";
 import { ChoiceTemplate } from "./templates/choice-template";
 import { CompositeTemplate, type TranscriptStageState } from "./templates/composite/composite-template";
+import type { SelectedWord } from "./tokenized-sentence";
 
 export function CardStage({
   card,
   progress,
   transcriptViewOpen,
   externalUnlocked,
+  activeWordKey,
+  onSelectWord,
   onTranscriptViewChange,
   onTranscriptStateChange,
   onResetListening,
@@ -23,6 +26,8 @@ export function CardStage({
   progress: number;
   transcriptViewOpen?: boolean;
   externalUnlocked?: boolean;
+  activeWordKey?: string | null;
+  onSelectWord?: (selection: SelectedWord | null) => void;
   onTranscriptViewChange?: (open: boolean) => void;
   onTranscriptStateChange?: (state: TranscriptStageState) => void;
   onResetListening?: () => void;
@@ -81,9 +86,12 @@ export function CardStage({
         template={template}
         data={card.data}
         transcript={card.transcript}
+        glossary={card.glossary}
+        activeWordKey={activeWordKey}
         progress={progress}
         transcriptViewOpen={transcriptViewOpen}
         externalUnlocked={externalUnlocked}
+        onSelectWord={onSelectWord}
         onTranscriptViewChange={onTranscriptViewChange}
         onTranscriptStateChange={onTranscriptStateChange}
         onResetListening={onResetListening}

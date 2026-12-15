@@ -11,7 +11,9 @@ import {
   type CompositeTaskAnswer,
 } from "@/lib/practice-store";
 import type { PresentationKind, RevealMode } from "@/lib/template-schemas";
+import type { GlossaryMap, TextToken } from "@/lib/word-lookup";
 import { useI18n } from "../../i18n-provider";
+import type { SelectedWord } from "../../tokenized-sentence";
 import { PresentationView } from "./presentations";
 import { TaskView } from "./tasks";
 import type {
@@ -35,9 +37,12 @@ export function CompositeTemplate({
   template,
   data,
   transcript,
+  glossary,
+  activeWordKey,
   progress,
   transcriptViewOpen,
   externalUnlocked,
+  onSelectWord,
   onTranscriptViewChange,
   onTranscriptStateChange,
   onResetListening,
@@ -49,9 +54,12 @@ export function CompositeTemplate({
   template: CardTemplate;
   data: Record<string, unknown>;
   transcript: TranscriptLine[];
+  glossary?: GlossaryMap;
+  activeWordKey?: string | null;
   progress: number;
   transcriptViewOpen?: boolean;
   externalUnlocked?: boolean;
+  onSelectWord?: (selection: SelectedWord | null) => void;
   onTranscriptViewChange?: (open: boolean) => void;
   onTranscriptStateChange?: (state: TranscriptStageState) => void;
   onResetListening?: () => void;
@@ -169,6 +177,9 @@ export function CompositeTemplate({
             lines={lines}
             locked={transcriptLocked}
             confirmOpen={confirmOpen}
+            glossary={glossary}
+            activeWordKey={activeWordKey}
+            onSelectWord={onSelectWord}
             onRequestReveal={() => setConfirmOpen(true)}
             onConfirmReveal={() => {
               setUnlockedEarly(true);
@@ -322,6 +333,7 @@ function resolveTranscriptLines(
       text: item.line,
       translation: translation || undefined,
       terms: resolveLocalizedTerms(item.terms, translationLocale),
+      ...(item.tokens && item.tokens.length > 0 ? { tokens: item.tokens } : {}),
     };
   });
 }
@@ -351,12 +363,14 @@ function readBlock(value: unknown, locale: Locale, translationLocale: Locale): P
   if (!row || typeof row.text !== "string" || row.text === "") return [];
   const speaker = resolveLocalizedText(row.speaker, locale);
   const translation = resolveLocalizedText(row.translation, translationLocale);
+  const tokens = Array.isArray(row.tokens) && row.tokens.length > 0 ? (row.tokens as TextToken[]) : undefined;
   return [
     {
       speaker: speaker || undefined,
       text: row.text,
       translation: translation || undefined,
       terms: resolveLocalizedTerms(row.terms, translationLocale),
+      ...(tokens ? { tokens } : {}),
     },
   ];
 }

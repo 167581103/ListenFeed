@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import type { CompositeTaskAnswer } from "@/lib/practice-store";
 import type { PresentationKind, RevealMode, TaskKind } from "@/lib/template-schemas";
+import type { GlossaryMap, TextToken } from "@/lib/word-lookup";
+import type { SelectedWord } from "../../tokenized-sentence";
 
 export type { PresentationKind, RevealMode, TaskKind };
 
@@ -9,6 +11,7 @@ export type PresentationBlock = {
   text: string;
   translation?: string;
   terms?: string[];
+  tokens?: TextToken[];
 };
 
 export type CompositePresentation = {
@@ -69,6 +72,9 @@ export type PresentationRendererProps = {
   lines: PresentationBlock[];
   locked: boolean;
   confirmOpen: boolean;
+  glossary?: GlossaryMap;
+  activeWordKey?: string | null;
+  onSelectWord?: (selection: SelectedWord | null) => void;
   onRequestReveal: () => void;
   onConfirmReveal: () => void;
   onCancelReveal: () => void;
