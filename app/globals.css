@@ -1486,16 +1486,15 @@ body {
 
 .word-lookup-senses {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .word-lookup-sense {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+  display: grid;
+  gap: 6px;
   color: var(--muted);
   font-size: 14px;
   line-height: 1.45;
@@ -1503,6 +1502,12 @@ body {
 
 .word-lookup-sense.active {
   color: var(--ink);
+}
+
+.word-lookup-sense-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .word-lookup-sense-index {
@@ -1525,29 +1530,63 @@ body {
   color: var(--paper);
 }
 
-.word-lookup-examples {
-  display: grid;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+.word-lookup-sense-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.word-lookup-examples-toggle {
-  display: flex;
+.word-lookup-sense-count {
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 0;
-  border: 0;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
-.word-lookup-examples-toggle:hover {
+.word-lookup-sense-count:hover,
+.word-lookup-sense-count.active {
+  border-color: var(--ink);
   color: var(--ink);
+}
+
+.word-lookup-sense-examples {
+  display: grid;
+  gap: 8px;
+  margin-left: 9px;
+  padding: 4px 0 2px 16px;
+  border-left: 1px solid var(--line);
+}
+
+.word-lookup-examples-more {
+  justify-self: start;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.word-lookup-examples-more:hover:not(:disabled) {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.word-lookup-examples-more:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .word-lookup-examples-list {

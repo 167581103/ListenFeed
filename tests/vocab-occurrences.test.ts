@@ -454,6 +454,122 @@ test("queryVocabOccurrences ranks cross-card > same sense > recency, deduplicate
   assert.equal(result.occurrences[1].sameCard, true);
   assert.equal(result.occurrences[1].linePosition, 4);
   assert.deepEqual(result.occurrences[1].cardTitle, { "zh-CN": "户隐神社", ja: "戸隠神社" });
+
+  // senseGroups preserves both senses even when they occurred on the exact same line (card-30 line 1)
+  assert.equal(result.senseGroups.length, 2);
+  assert.equal(result.senseGroups[0].senseIndex, 0);
+  assert.equal(result.senseGroups[0].totalCount, 1);
+  assert.equal(result.senseGroups[0].occurrences[0].surface, "なり");
+  assert.equal(result.senseGroups[1].senseIndex, 1);
+  assert.equal(result.senseGroups[1].totalCount, 2);
+  assert.equal(result.senseGroups[1].occurrences[0].externalId, "jp-30");
+  assert.equal(result.senseGroups[1].occurrences[1].externalId, "jp-25");
+});
+
+test("queryVocabOccurrences respects perSenseLimit without starving minority senses and supports onlySense", async () => {
+  const { db } = createMockDb({
+    vocab: [
+      {
+        id: "vocab-ni",
+        visibility: "public",
+        owner_id: null,
+        canonical_key: "ja:に:に:particle",
+        language: "ja",
+        lemma: "に",
+        reading: "に",
+        pos: "particle",
+        homonym_id: 0,
+        senses: [{ "zh-CN": "结果" }, { "zh-CN": "位置" }],
+      },
+    ],
+    cards: [
+      {
+        id: "card-1",
+        external_id: "jp-1",
+        visibility: "public",
+        owner_id: null,
+        status: "published",
+        published_seq: 1,
+        question: "Card 1",
+        card_data: { title: "Card 1" },
+        content_hash: "h1",
+        webm_byte_size: null,
+      },
+      {
+        id: "card-2",
+        external_id: "jp-2",
+        visibility: "public",
+        owner_id: null,
+        status: "published",
+        published_seq: 2,
+        question: "Card 2",
+        card_data: { title: "Card 2" },
+        content_hash: "h2",
+        webm_byte_size: null,
+      },
+    ],
+    occurrences: [
+      // 5 sentences for sense 0
+      ...[0, 1, 2, 3, 4].map((linePos) => ({
+        vocab_id: "vocab-ni",
+        feed_item_id: "card-2",
+        visibility: "public" as const,
+        owner_id: null,
+        line_position: linePos,
+        token_index: 1,
+        surface: "に",
+        form_id: null,
+        sense_index: 0,
+        line_text: `Sense 0 line ${linePos}`,
+        line_translation: null,
+        start_ms: null,
+        end_ms: null,
+      })),
+      // 2 sentences for sense 1
+      ...[0, 1].map((linePos) => ({
+        vocab_id: "vocab-ni",
+        feed_item_id: "card-1",
+        visibility: "public" as const,
+        owner_id: null,
+        line_position: linePos,
+        token_index: 2,
+        surface: "に",
+        form_id: null,
+        sense_index: 1,
+        line_text: `Sense 1 line ${linePos}`,
+        line_translation: null,
+        start_ms: null,
+        end_ms: null,
+      })),
+    ],
+  });
+
+  // Even when global limit is 3, sense 1 is NOT starved inside senseGroups
+  const grouped = await queryVocabOccurrences(
+    db,
+    { ownerId: null, includePrivate: false },
+    { vocabId: "vocab-ni", senseIndex: 0, limit: 3, perSenseLimit: 3 },
+  );
+  assert.ok(grouped);
+  assert.equal(grouped.senseGroups.length, 2);
+  assert.equal(grouped.senseGroups[0].senseIndex, 0);
+  assert.equal(grouped.senseGroups[0].totalCount, 5);
+  assert.equal(grouped.senseGroups[0].occurrences.length, 3);
+  assert.equal(grouped.senseGroups[1].senseIndex, 1);
+  assert.equal(grouped.senseGroups[1].totalCount, 2);
+  assert.equal(grouped.senseGroups[1].occurrences.length, 2);
+
+  // onlySense=true returns all occurrences for sense 0 when expanding "Show all"
+  const onlyZero = await queryVocabOccurrences(
+    db,
+    { ownerId: null, includePrivate: false },
+    { vocabId: "vocab-ni", senseIndex: 0, onlySense: true, limit: 50, perSenseLimit: 50 },
+  );
+  assert.ok(onlyZero);
+  assert.equal(onlyZero.senseGroups.length, 1);
+  assert.equal(onlyZero.senseGroups[0].senseIndex, 0);
+  assert.equal(onlyZero.senseGroups[0].totalCount, 5);
+  assert.equal(onlyZero.senseGroups[0].occurrences.length, 5);
 });
 
 test("parseToolCall validates get_vocab_occurrences", () => {

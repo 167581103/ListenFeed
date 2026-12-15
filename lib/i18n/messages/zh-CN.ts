@@ -61,6 +61,8 @@ export const zhCN = {
   "wordLookup.sensesLabel": "释义",
   "wordLookup.externalDict": "在 {dict} 查看",
   "wordLookup.occurrencesToggle": "其他出现 ({count})",
+  "wordLookup.senseExamplesCount": "{count} 句",
+  "wordLookup.showAllExamples": "展开全部 {count} 句",
   "wordLookup.playExample": "播放例句",
   "wordLookup.stopExample": "停止播放",
   "wordLookup.sameCard": "本篇其他句",

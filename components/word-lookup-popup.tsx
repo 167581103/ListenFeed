@@ -6,7 +6,11 @@ import { preferredAudioTrack } from "@/lib/audio-preload";
 import { resolveLocalizedText } from "@/lib/i18n";
 import { mediaUrl } from "@/lib/media";
 import { loadSession } from "@/lib/session-store";
-import type { VocabOccurrenceItem, VocabOccurrencesResponse } from "@/lib/vocab-occurrences";
+import type {
+  VocabOccurrenceItem,
+  VocabOccurrencesResponse,
+  VocabSenseOccurrenceGroup,
+} from "@/lib/vocab-occurrences";
 import {
   buildConjugations,
   orderConjugations,
@@ -23,15 +27,44 @@ const POPUP_GAP_PX = 8;
 const POPUP_EDGE_PX = 4;
 const POPUP_MIN_HEIGHT_PX = 120;
 const OCCURRENCE_CACHE_LIMIT = 60;
+const INITIAL_PER_SENSE_LIMIT = 3;
+const EXPANDED_PER_SENSE_LIMIT = 50;
 
-const occurrenceCache = new Map<string, VocabOccurrenceItem[]>();
+const occurrenceCache = new Map<string, VocabOccurrencesResponse>();
 
-function cacheOccurrences(key: string, items: VocabOccurrenceItem[]) {
+function cacheOccurrences(key: string, payload: VocabOccurrencesResponse) {
   if (occurrenceCache.size >= OCCURRENCE_CACHE_LIMIT) {
     const oldest = occurrenceCache.keys().next().value;
     if (oldest) occurrenceCache.delete(oldest);
   }
-  occurrenceCache.set(key, items);
+  occurrenceCache.set(key, payload);
+}
+
+function buildSenseGroupMap(payload: VocabOccurrencesResponse | null): Map<number, VocabSenseOccurrenceGroup> {
+  const map = new Map<number, VocabSenseOccurrenceGroup>();
+  if (!payload) return map;
+  if (Array.isArray(payload.senseGroups)) {
+    for (const group of payload.senseGroups) {
+      map.set(group.senseIndex, group);
+    }
+    return map;
+  }
+  if (Array.isArray(payload.occurrences)) {
+    for (const occ of payload.occurrences) {
+      const existing = map.get(occ.senseIndex);
+      if (existing) {
+        existing.occurrences.push(occ);
+        existing.totalCount += 1;
+      } else {
+        map.set(occ.senseIndex, {
+          senseIndex: occ.senseIndex,
+          totalCount: 1,
+          occurrences: [occ],
+        });
+      }
+    }
+  }
+  return map;
 }
 
 export function WordLookupPopup({
@@ -56,10 +89,16 @@ export function WordLookupPopup({
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
   const clipEndRef = useRef<number | null>(null);
 
-  const [fetchedKey, setFetchedKey] = useState<string | null>(null);
-  const [fetchedOccurrences, setFetchedOccurrences] = useState<VocabOccurrenceItem[]>([]);
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const [playingClip, setPlayingClip] = useState<{ requestKey: string; clipId: string } | null>(null);
+  const [fetched, setFetched] = useState<{ key: string; payload: VocabOccurrencesResponse } | null>(null);
+  const [toggleState, setToggleState] = useState<{ key: string; overrides: Record<number, boolean> } | null>(null);
+  const [expandedAllState, setExpandedAllState] = useState<{
+    key: string;
+    bySense: Record<number, VocabOccurrenceItem[]>;
+  } | null>(null);
+  const [loadingMoreSense, setLoadingMoreSense] = useState<string | null>(null);
+  const [playingClip, setPlayingClip] = useState<{ requestKey: string; clipId: string; senseIndex: number } | null>(
+    null,
+  );
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -92,7 +131,8 @@ export function WordLookupPopup({
     params.set("senseIndex", String(activeSenseIndex));
     if (currentCardId) params.set("excludeCard", currentCardId);
     if (currentLinePosition !== undefined) params.set("excludeLine", String(currentLinePosition));
-    params.set("limit", "6");
+    params.set("perSenseLimit", String(INITIAL_PER_SENSE_LIMIT));
+    params.set("limit", "12");
 
     const headers: Record<string, string> = {};
     if (session?.token) headers.Authorization = `Bearer ${session.token}`;
@@ -104,10 +144,8 @@ export function WordLookupPopup({
       .then((res) => (res.ok ? (res.json() as Promise<VocabOccurrencesResponse>) : null))
       .then((payload) => {
         if (!payload || controller.signal.aborted) return;
-        const items = Array.isArray(payload.occurrences) ? payload.occurrences : [];
-        cacheOccurrences(requestKey, items);
-        setFetchedKey(requestKey);
-        setFetchedOccurrences(items);
+        cacheOccurrences(requestKey, payload);
+        setFetched({ key: requestKey, payload });
       })
       .catch(() => {
         // Silently degrade if offline or Worker not yet updated.
@@ -127,11 +165,15 @@ export function WordLookupPopup({
     };
   }, [selection]);
 
-  const occurrences =
+  const response =
     requestKey == null
-      ? []
-      : occurrenceCache.get(requestKey) ?? (fetchedKey === requestKey ? fetchedOccurrences : []);
-  const examplesExpanded = requestKey !== null && expandedKey === requestKey;
+      ? null
+      : occurrenceCache.get(requestKey) ?? (fetched?.key === requestKey ? fetched.payload : null);
+  const senseGroupMap = buildSenseGroupMap(response);
+  const toggleOverrides =
+    requestKey !== null && toggleState?.key === requestKey ? toggleState.overrides : {};
+  const extraBySense =
+    requestKey !== null && expandedAllState?.key === requestKey ? expandedAllState.bySense : {};
   const playingClipId =
     requestKey !== null && playingClip && playingClip.requestKey === requestKey
       ? playingClip.clipId
@@ -191,7 +233,7 @@ export function WordLookupPopup({
       window.removeEventListener("resize", positionDialog);
       window.removeEventListener("scroll", positionDialog, true);
     };
-  }, [examplesExpanded, occurrences.length, selection, translationLocale]);
+  }, [expandedAllState, response, selection, toggleState, translationLocale]);
 
   useEffect(() => {
     if (!selection) return;
@@ -265,7 +307,7 @@ export function WordLookupPopup({
       });
     };
 
-    if (requestKey) setPlayingClip({ requestKey, clipId });
+    if (requestKey) setPlayingClip({ requestKey, clipId, senseIndex: occ.senseIndex });
     if (el.src !== src) {
       el.src = src;
       el.addEventListener("loadedmetadata", startPlayback, { once: true });
@@ -273,6 +315,59 @@ export function WordLookupPopup({
     } else {
       startPlayback();
     }
+  };
+
+  const toggleSenseExamples = (senseIndex: number, currentlyExpanded: boolean) => {
+    if (!requestKey) return;
+    if (currentlyExpanded && playingClip?.requestKey === requestKey && playingClip.senseIndex === senseIndex) {
+      stopClip();
+    }
+    setToggleState((prev) => ({
+      key: requestKey,
+      overrides: {
+        ...(prev?.key === requestKey ? prev.overrides : {}),
+        [senseIndex]: !currentlyExpanded,
+      },
+    }));
+  };
+
+  const loadAllExamplesForSense = (senseIndex: number) => {
+    if (!requestKey || !vocabId) return;
+    const loadToken = `${requestKey}:${senseIndex}`;
+    if (loadingMoreSense === loadToken) return;
+    setLoadingMoreSense(loadToken);
+
+    const params = new URLSearchParams();
+    params.set("senseIndex", String(senseIndex));
+    params.set("onlySense", "1");
+    if (currentCardId) params.set("excludeCard", currentCardId);
+    if (currentLinePosition !== undefined) params.set("excludeLine", String(currentLinePosition));
+    params.set("perSenseLimit", String(EXPANDED_PER_SENSE_LIMIT));
+    params.set("limit", String(EXPANDED_PER_SENSE_LIMIT));
+
+    const headers: Record<string, string> = {};
+    if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+
+    fetch(`${apiBase()}/vocab/${encodeURIComponent(vocabId)}/occurrences?${params.toString()}`, { headers })
+      .then((res) => (res.ok ? (res.json() as Promise<VocabOccurrencesResponse>) : null))
+      .then((payload) => {
+        if (!payload) return;
+        const group = buildSenseGroupMap(payload).get(senseIndex);
+        const items = group ? group.occurrences : payload.occurrences;
+        setExpandedAllState((prev) => ({
+          key: requestKey,
+          bySense: {
+            ...(prev?.key === requestKey ? prev.bySense : {}),
+            [senseIndex]: items,
+          },
+        }));
+      })
+      .catch(() => {
+        // Ignore transient network errors; user can retry.
+      })
+      .finally(() => {
+        setLoadingMoreSense((current) => (current === loadToken ? null : current));
+      });
   };
 
   if (!selection) return null;
@@ -290,7 +385,11 @@ export function WordLookupPopup({
   const compoundLabel = isCompoundForm
     ? resolveFormChainLabel(effectiveChain, entry.pos, translationLocale)
     : null;
-  const rankedSenses = orderSenses(entry.senses, token.senseIndex ?? 0);
+  const effectiveSenses =
+    response?.vocab.senses && response.vocab.senses.length > entry.senses.length
+      ? response.vocab.senses
+      : entry.senses;
+  const rankedSenses = orderSenses(effectiveSenses, activeSenseIndex);
   const dict = resolveExternalDictionary(entry.lemma, language, translationLocale);
 
   const stopShellSwipe = (event: PointerEvent<HTMLElement>) => {
@@ -362,64 +461,91 @@ export function WordLookupPopup({
         )}
 
         <ol className="word-lookup-senses" aria-label={t("wordLookup.sensesLabel")}>
-          {rankedSenses.map((item, displayIndex) => (
-            <li
-              key={item.originalIndex}
-              className={item.isActive ? "word-lookup-sense active" : "word-lookup-sense"}
-            >
-              <span className="word-lookup-sense-index">{displayIndex + 1}</span>
-              <span className="word-lookup-sense-text">
-                {resolveLocalizedText(item.sense, translationLocale)}
-              </span>
-            </li>
-          ))}
-        </ol>
+          {rankedSenses.map((item, displayIndex) => {
+            const senseIndex = item.originalIndex;
+            const group = senseGroupMap.get(senseIndex);
+            const loadedItems = extraBySense[senseIndex] ?? group?.occurrences ?? [];
+            const totalForSense = group?.totalCount ?? loadedItems.length;
+            const hasExamples = totalForSense > 0 && loadedItems.length > 0;
+            const expanded = hasExamples
+              ? (toggleOverrides[senseIndex] ?? item.isActive)
+              : false;
+            const hasMore = totalForSense > loadedItems.length;
+            const isLoadingMore = loadingMoreSense === `${requestKey ?? ""}:${senseIndex}`;
 
-        {occurrences.length > 0 && requestKey && (
-          <div className="word-lookup-examples">
-            <button
-              type="button"
-              className="word-lookup-examples-toggle"
-              aria-expanded={examplesExpanded}
-              onClick={() => setExpandedKey(examplesExpanded ? null : requestKey)}
-            >
-              <span>{t("wordLookup.occurrencesToggle", { count: occurrences.length })}</span>
-              <span aria-hidden="true">{examplesExpanded ? "▾" : "▸"}</span>
-            </button>
-            {examplesExpanded && (
-              <ul className="word-lookup-examples-list">
-                {occurrences.map((occ) => {
-                  const clipId = `${occ.cardId}:${occ.linePosition}:${occ.tokenIndex}`;
-                  const playing = playingClipId === clipId;
-                  const title = resolveLocalizedText(occ.cardTitle, locale);
-                  const translation = occ.translation ? resolveLocalizedText(occ.translation, translationLocale) : "";
-                  const meta = occ.sameCard
-                    ? t("wordLookup.sameCard")
-                    : `${occ.seq != null ? `#${occ.seq} · ` : ""}${title}`;
-                  return (
-                    <li key={clipId} className="word-lookup-example">
+            return (
+              <li
+                key={senseIndex}
+                className={item.isActive ? "word-lookup-sense active" : "word-lookup-sense"}
+              >
+                <div className="word-lookup-sense-row">
+                  <span className="word-lookup-sense-index">{displayIndex + 1}</span>
+                  <span className="word-lookup-sense-text">
+                    {resolveLocalizedText(item.sense, translationLocale)}
+                  </span>
+                  {hasExamples && (
+                    <button
+                      type="button"
+                      className={expanded ? "word-lookup-sense-count active" : "word-lookup-sense-count"}
+                      aria-expanded={expanded}
+                      onClick={() => toggleSenseExamples(senseIndex, expanded)}
+                    >
+                      <span>{t("wordLookup.senseExamplesCount", { count: totalForSense })}</span>
+                      <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                    </button>
+                  )}
+                </div>
+
+                {expanded && hasExamples && (
+                  <div className="word-lookup-sense-examples">
+                    <ul className="word-lookup-examples-list">
+                      {loadedItems.map((occ) => {
+                        const clipId = `${occ.cardId}:${occ.linePosition}:${occ.tokenIndex}`;
+                        const playing = playingClipId === clipId;
+                        const title = resolveLocalizedText(occ.cardTitle, locale);
+                        const translation = occ.translation
+                          ? resolveLocalizedText(occ.translation, translationLocale)
+                          : "";
+                        const meta = occ.sameCard
+                          ? t("wordLookup.sameCard")
+                          : `${occ.seq != null ? `#${occ.seq} · ` : ""}${title}`;
+                        return (
+                          <li key={clipId} className="word-lookup-example">
+                            <button
+                              type="button"
+                              className={playing ? "word-lookup-example-play active" : "word-lookup-example-play"}
+                              aria-label={playing ? t("wordLookup.stopExample") : t("wordLookup.playExample")}
+                              onClick={() => togglePlayOccurrence(occ)}
+                            >
+                              {playing ? "■" : "▶"}
+                            </button>
+                            <div className="word-lookup-example-body">
+                              <p className="word-lookup-example-line">
+                                {renderHighlightedLine(occ.line, occ.surface)}
+                              </p>
+                              {translation && <p className="word-lookup-example-trans">{translation}</p>}
+                              <span className="word-lookup-example-meta">{meta}</span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {hasMore && (
                       <button
                         type="button"
-                        className={playing ? "word-lookup-example-play active" : "word-lookup-example-play"}
-                        aria-label={playing ? t("wordLookup.stopExample") : t("wordLookup.playExample")}
-                        onClick={() => togglePlayOccurrence(occ)}
+                        className="word-lookup-examples-more"
+                        disabled={isLoadingMore}
+                        onClick={() => loadAllExamplesForSense(senseIndex)}
                       >
-                        {playing ? "■" : "▶"}
+                        {t("wordLookup.showAllExamples", { count: totalForSense })}
                       </button>
-                      <div className="word-lookup-example-body">
-                        <p className="word-lookup-example-line">
-                          {renderHighlightedLine(occ.line, occ.surface)}
-                        </p>
-                        {translation && <p className="word-lookup-example-trans">{translation}</p>}
-                        <span className="word-lookup-example-meta">{meta}</span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        )}
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
 
         <div className="word-lookup-foot">
           <a

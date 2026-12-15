@@ -90,10 +90,14 @@ export async function handleVocab(request: Request, env: Env, origin: string | n
   const includePrivate = actor !== null && allows(actor, "private:read");
 
   const senseIndex = parseOptionalNonNegativeInt(url.searchParams.get("senseIndex"));
+  const onlySenseRaw = url.searchParams.get("onlySense");
+  const onlySense = onlySenseRaw === "1" || onlySenseRaw === "true";
   const excludeCard = url.searchParams.get("excludeCard")?.trim() || undefined;
   const excludeLine = parseOptionalNonNegativeInt(url.searchParams.get("excludeLine"));
   const limitRaw = parseOptionalNonNegativeInt(url.searchParams.get("limit"));
-  const limit = limitRaw != null ? Math.min(Math.max(1, limitRaw), 20) : 6;
+  const limit = limitRaw != null ? Math.min(Math.max(1, limitRaw), 50) : 12;
+  const perSenseLimitRaw = parseOptionalNonNegativeInt(url.searchParams.get("perSenseLimit"));
+  const perSenseLimit = perSenseLimitRaw != null ? Math.min(Math.max(1, perSenseLimitRaw), 50) : 3;
 
   const result = await queryVocabOccurrences(
     asVocabDb(sql),
@@ -104,9 +108,11 @@ export async function handleVocab(request: Request, env: Env, origin: string | n
     {
       vocabId,
       senseIndex,
+      onlySense,
       excludeExternalId: excludeCard,
       excludeLinePosition: excludeLine,
       limit,
+      perSenseLimit,
     },
   );
   if (!result) {
@@ -115,12 +121,28 @@ export async function handleVocab(request: Request, env: Env, origin: string | n
 
   if (actor && includePrivate) {
     const audioEndpoint = resolveAudioEndpoint(request, url);
-    for (const occ of result.occurrences) {
-      if (occ.visibility !== "private") continue;
-      occ.audio.mp3 = await signAudioUrl(env, actor.id, occ.audio.mp3, audioEndpoint);
-      if (occ.audio.webm) {
-        occ.audio.webm = await signAudioUrl(env, actor.id, occ.audio.webm, audioEndpoint);
+    const signedCache = new Map<string, string>();
+    const signOnce = async (path: string) => {
+      const cached = signedCache.get(path);
+      if (cached) return cached;
+      const signed = await signAudioUrl(env, actor.id, path, audioEndpoint);
+      signedCache.set(path, signed);
+      return signed;
+    };
+    const seenAudio = new Set<object>();
+    const signOccurrences = async (items: typeof result.occurrences) => {
+      for (const occ of items) {
+        if (occ.visibility !== "private" || seenAudio.has(occ.audio)) continue;
+        seenAudio.add(occ.audio);
+        occ.audio.mp3 = await signOnce(occ.audio.mp3);
+        if (occ.audio.webm) {
+          occ.audio.webm = await signOnce(occ.audio.webm);
+        }
       }
+    };
+    await signOccurrences(result.occurrences);
+    for (const group of result.senseGroups) {
+      await signOccurrences(group.occurrences);
     }
   }
 

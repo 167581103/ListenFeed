@@ -36,6 +36,12 @@ export type VocabOccurrenceItem = {
   audio: { mp3: string; webm?: string };
 };
 
+export type VocabSenseOccurrenceGroup = {
+  senseIndex: number;
+  totalCount: number;
+  occurrences: VocabOccurrenceItem[];
+};
+
 export type VocabOccurrencesResponse = {
   vocab: {
     vocabId: string;
@@ -51,10 +57,13 @@ export type VocabOccurrencesResponse = {
   totalCount: number;
   cardCount: number;
   occurrences: VocabOccurrenceItem[];
+  senseGroups: VocabSenseOccurrenceGroup[];
 };
 
 const OCCURRENCE_LIMIT_DEFAULT = 10;
 const OCCURRENCE_LIMIT_MAX = 50;
+const PER_SENSE_LIMIT_DEFAULT = 3;
+const PER_SENSE_LIMIT_MAX = 50;
 
 export function extractCardOccurrences(
   glossary: GlossaryMap | undefined,
@@ -154,9 +163,11 @@ export async function queryVocabOccurrences(
     vocabId?: string;
     key?: string;
     senseIndex?: number;
+    onlySense?: boolean;
     excludeExternalId?: string;
     excludeLinePosition?: number;
     limit?: number;
+    perSenseLimit?: number;
   },
 ): Promise<VocabOccurrencesResponse | null> {
   const searchPrivate =
@@ -164,7 +175,8 @@ export async function queryVocabOccurrences(
       ? false
       : scope.includePrivate && scope.ownerId !== null;
   const searchPublic = scope.visibility !== "private";
-  const limit = clampLimit(query.limit);
+  const limit = clampLimit(query.limit, OCCURRENCE_LIMIT_DEFAULT, OCCURRENCE_LIMIT_MAX);
+  const perSenseLimit = clampLimit(query.perSenseLimit, PER_SENSE_LIMIT_DEFAULT, PER_SENSE_LIMIT_MAX);
 
   const vocabRow = await resolveTargetVocab(db, {
     vocabId: query.vocabId,
@@ -260,10 +272,51 @@ export async function queryVocabOccurrences(
     parsed.push(item);
   }
 
-  // Deduplicate multiple hits of the same word on the exact same sentence line,
-  // keeping the occurrence that matches the preferred sense if one does.
+  const filtered =
+    query.onlySense && preferredSense !== undefined
+      ? parsed.filter((item) => item.senseIndex === preferredSense)
+      : parsed;
+
+  // Build per-sense groups first so deduplication keys on (card, line, sense):
+  // if the same sentence illustrates two different senses of the same word, each
+  // sense keeps its own hit, while repeated hits of the same sense on one line collapse.
+  const perSenseMap = new Map<number, Map<string, VocabOccurrenceItem>>();
+  for (const item of filtered) {
+    let sentenceMap = perSenseMap.get(item.senseIndex);
+    if (!sentenceMap) {
+      sentenceMap = new Map<string, VocabOccurrenceItem>();
+      perSenseMap.set(item.senseIndex, sentenceMap);
+    }
+    const sentenceKey = `${item.cardId}:${item.linePosition}`;
+    if (!sentenceMap.has(sentenceKey)) {
+      sentenceMap.set(sentenceKey, item);
+    }
+  }
+
+  const compareWithinSense = (a: VocabOccurrenceItem, b: VocabOccurrenceItem) => {
+    if (a.sameCard !== b.sameCard) return a.sameCard ? 1 : -1;
+    const seqA = a.seq ?? -1;
+    const seqB = b.seq ?? -1;
+    if (seqA !== seqB) return seqB - seqA;
+    if (a.linePosition !== b.linePosition) return a.linePosition - b.linePosition;
+    return a.tokenIndex - b.tokenIndex;
+  };
+
+  const senseGroups: VocabSenseOccurrenceGroup[] = [...perSenseMap.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([senseIndex, sentenceMap]) => {
+      const sorted = [...sentenceMap.values()].sort(compareWithinSense);
+      return {
+        senseIndex,
+        totalCount: sorted.length,
+        occurrences: sorted.slice(0, perSenseLimit),
+      };
+    });
+
+  // Flat list preserves backward compatibility for MCP and legacy clients,
+  // deduplicating multiple hits on the same sentence line while preferring the active sense.
   const bySentence = new Map<string, VocabOccurrenceItem>();
-  for (const item of parsed) {
+  for (const item of filtered) {
     const sentenceKey = `${item.cardId}:${item.linePosition}`;
     const existing = bySentence.get(sentenceKey);
     if (!existing || (!existing.sameSense && item.sameSense)) {
@@ -286,6 +339,7 @@ export async function queryVocabOccurrences(
     totalCount,
     cardCount: distinctCards.size,
     occurrences: ranked.slice(0, limit),
+    senseGroups,
   };
 }
 
@@ -363,9 +417,9 @@ function isValidLocalizedText(value: unknown): value is LocalizedText {
   return isLocalizedMap(value);
 }
 
-function clampLimit(limit: number | undefined): number {
+function clampLimit(limit: number | undefined, fallback: number, max: number): number {
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) {
-    return OCCURRENCE_LIMIT_DEFAULT;
+    return fallback;
   }
-  return Math.min(limit, OCCURRENCE_LIMIT_MAX);
+  return Math.min(limit, max);
 }
