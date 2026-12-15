@@ -261,6 +261,9 @@ export function FeedSurface({
         <WordLookupPopup
           selection={activeSelectedWord}
           language={item.features?.language}
+          currentCardId={item.id}
+          currentLinePosition={extractLinePosition(activeSelectedWord?.tokenKey)}
+          onPauseCardAudio={() => audio.pause()}
           onClose={() => setSelectedWord(null)}
         />
       </div>
@@ -293,4 +296,12 @@ function clampSentenceIndex(sentenceIndex: number, length: number): number {
   if (index < 0) return 0;
   if (index >= length) return length - 1;
   return index;
+}
+
+function extractLinePosition(tokenKey: string | undefined): number | undefined {
+  if (!tokenKey) return undefined;
+  const match = /^(?:listening|presentation)-(\d+):/.exec(tokenKey);
+  if (!match) return undefined;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }

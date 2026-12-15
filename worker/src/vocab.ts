@@ -1,16 +1,27 @@
 import type { ParsedTool } from "../../lib/mcp-contract";
 import {
+  deleteVocabOccurrencesForCard,
+  queryVocabOccurrences,
+  replaceVocabOccurrences,
+} from "../../lib/vocab-occurrences";
+import {
   lookupVocabEntries,
   syncGlossaryToRegistry,
   VocabSyncError,
   type VocabDb,
 } from "../../lib/vocab-registry";
-import { allows, requireScope, type Actor } from "./auth";
-import { rows, type Sql } from "./db";
+import { signAudioUrl } from "./audio";
+import { actorFromRequest, allows, requireScope, type Actor } from "./auth";
+import { createSql, rows, type Sql } from "./db";
 import { ApiError } from "./errors";
+import { bearer, json } from "./http";
+import { resolveAudioEndpoint } from "./private";
 
 type LookupVocabTool = Extract<ParsedTool, { name: "lookup_vocab" }>;
+type OccurrencesTool = Extract<ParsedTool, { name: "get_vocab_occurrences" }>;
 type UpsertTool = Extract<ParsedTool, { name: "upsert_card" }>;
+
+const VOCAB_OCCURRENCES_PATH = /^\/vocab\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/occurrences$/i;
 
 function asVocabDb(sql: Sql): VocabDb {
   return {
@@ -35,6 +46,87 @@ export async function lookupVocab(sql: Sql, actor: Actor, tool: LookupVocabTool)
       candidates: tool.candidates,
     },
   );
+}
+
+export async function getVocabOccurrencesMcp(sql: Sql, actor: Actor, tool: OccurrencesTool) {
+  if (tool.visibility === "private") {
+    requireScope(actor, "private:read");
+  }
+  const includePrivate = tool.visibility === "public" ? false : allows(actor, "private:read");
+  const result = await queryVocabOccurrences(
+    asVocabDb(sql),
+    {
+      ownerId: actor.id,
+      includePrivate,
+      visibility: tool.visibility,
+    },
+    {
+      vocabId: tool.vocabId,
+      key: tool.key,
+      senseIndex: tool.senseIndex,
+      limit: tool.limit,
+    },
+  );
+  if (!result) throw new ApiError(404, "NOT_FOUND", "Vocabulary entry not found");
+  return result;
+}
+
+export async function handleVocab(request: Request, env: Env, origin: string | null): Promise<Response> {
+  const url = new URL(request.url);
+  if (request.method !== "GET") {
+    throw new ApiError(405, "METHOD_NOT_ALLOWED", "Vocab endpoints use GET");
+  }
+  const match = VOCAB_OCCURRENCES_PATH.exec(url.pathname);
+  if (!match) {
+    throw new ApiError(404, "NOT_FOUND", "Unknown vocab route");
+  }
+  const vocabId = match[1].toLowerCase();
+  const sql = createSql(env.DATABASE_URL);
+
+  let actor: Actor | null = null;
+  if (bearer(request)) {
+    actor = await actorFromRequest(sql, request, "either");
+  }
+  const includePrivate = actor !== null && allows(actor, "private:read");
+
+  const senseIndex = parseOptionalNonNegativeInt(url.searchParams.get("senseIndex"));
+  const excludeCard = url.searchParams.get("excludeCard")?.trim() || undefined;
+  const excludeLine = parseOptionalNonNegativeInt(url.searchParams.get("excludeLine"));
+  const limitRaw = parseOptionalNonNegativeInt(url.searchParams.get("limit"));
+  const limit = limitRaw != null ? Math.min(Math.max(1, limitRaw), 20) : 6;
+
+  const result = await queryVocabOccurrences(
+    asVocabDb(sql),
+    {
+      ownerId: actor?.id ?? null,
+      includePrivate,
+    },
+    {
+      vocabId,
+      senseIndex,
+      excludeExternalId: excludeCard,
+      excludeLinePosition: excludeLine,
+      limit,
+    },
+  );
+  if (!result) {
+    throw new ApiError(404, "NOT_FOUND", "Vocabulary entry not found");
+  }
+
+  if (actor && includePrivate) {
+    const audioEndpoint = resolveAudioEndpoint(request, url);
+    for (const occ of result.occurrences) {
+      if (occ.visibility !== "private") continue;
+      occ.audio.mp3 = await signAudioUrl(env, actor.id, occ.audio.mp3, audioEndpoint);
+      if (occ.audio.webm) {
+        occ.audio.webm = await signAudioUrl(env, actor.id, occ.audio.webm, audioEndpoint);
+      }
+    }
+  }
+
+  return json(result, origin, 200, {
+    "Cache-Control": actor ? "private, max-age=30" : "public, max-age=60",
+  });
 }
 
 export async function syncUpsertGlossary(
@@ -69,4 +161,30 @@ export async function syncUpsertGlossary(
     }
     throw error;
   }
+}
+
+export async function replaceCardOccurrences(
+  sql: Sql,
+  feedItemId: string,
+  ownerId: string | null,
+  tool: UpsertTool,
+): Promise<{ count: number }> {
+  return replaceVocabOccurrences(asVocabDb(sql), {
+    feedItemId,
+    visibility: tool.visibility,
+    ownerId,
+    glossary: tool.glossary,
+    transcript: tool.transcript,
+  });
+}
+
+export async function clearCardOccurrences(sql: Sql, feedItemId: string): Promise<void> {
+  await deleteVocabOccurrencesForCard(asVocabDb(sql), feedItemId);
+}
+
+function parseOptionalNonNegativeInt(raw: string | null): number | undefined {
+  if (raw == null || raw === "") return undefined;
+  if (!/^\d+$/.test(raw)) return undefined;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }

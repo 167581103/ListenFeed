@@ -60,6 +60,10 @@ export const zhCN = {
   "wordLookup.conjugationsLabel": "变形与活用",
   "wordLookup.sensesLabel": "释义",
   "wordLookup.externalDict": "在 {dict} 查看",
+  "wordLookup.occurrencesToggle": "其他出现 ({count})",
+  "wordLookup.playExample": "播放例句",
+  "wordLookup.stopExample": "停止播放",
+  "wordLookup.sameCard": "本篇其他句",
 
   "account.closeLabel": "关闭账号与设置",
   "account.sheetLabel": "账号与设置",
