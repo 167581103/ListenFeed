@@ -324,7 +324,16 @@ function resolveTranscriptLines(
   locale: Locale,
   translationLocale: Locale,
 ): PresentationBlock[] {
-  if (blocks.length > 0) return blocks;
+  if (blocks.length > 0) {
+    return blocks.map((block, index) => {
+      if (block.tokens && block.tokens.length > 0) return block;
+      const line = transcript[index];
+      if (line && line.line === block.text && line.tokens && line.tokens.length > 0) {
+        return { ...block, tokens: line.tokens };
+      }
+      return block;
+    });
+  }
   return transcript.map((item) => {
     const speaker = resolveLocalizedText(item.speaker, locale);
     const translation = resolveLocalizedText(item.translation, translationLocale);
