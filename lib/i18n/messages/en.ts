@@ -57,6 +57,12 @@ export const en: MessageCatalog = {
   "listening.replay": "Replay",
   "listening.revealTranslation": "Tap to reveal translation",
 
+  "wordLookup.dialogLabel": "Word lookup",
+  "wordLookup.close": "Close",
+  "wordLookup.conjugationsLabel": "Conjugations",
+  "wordLookup.sensesLabel": "Senses",
+  "wordLookup.externalDict": "Look up on {dict}",
+
   "account.closeLabel": "Close account and settings",
   "account.sheetLabel": "Account & Settings",
   "account.title": "Account & Settings",

@@ -1,4 +1,5 @@
 import type { LocalizedTerms, LocalizedText } from "./i18n/localized";
+import type { GlossaryMap, TextToken } from "./word-lookup";
 
 /**
  * The published-feed contract shared by the publish job (writer) and the client
@@ -22,6 +23,8 @@ export type TranscriptLine = {
   translation?: LocalizedText;
   /** Proper nouns or expressions to notice in this sentence. */
   terms?: LocalizedTerms;
+  /** Pre-segmented clickable spans whose text concatenates to `line`. */
+  tokens?: TextToken[];
   /** Sentence start in the source audio. Required for precise listening mode. */
   startMs?: number;
   /** Sentence end in the source audio. Required for precise listening mode. */
@@ -88,6 +91,8 @@ export type PublishedItem = {
   templateVersion?: number;
   /** Present when the snapshot was published from a card template. */
   data?: Record<string, unknown>;
+  /** Card-level mechanical glossary referenced by `transcript[].tokens` or `blocks[].tokens`. */
+  glossary?: GlossaryMap;
   source?: FeedItemSource;
 };
 

@@ -57,6 +57,12 @@ export const ja: MessageCatalog = {
   "listening.replay": "もう一度",
   "listening.revealTranslation": "タップして訳を表示",
 
+  "wordLookup.dialogLabel": "単語の意味",
+  "wordLookup.close": "閉じる",
+  "wordLookup.conjugationsLabel": "活用",
+  "wordLookup.sensesLabel": "意味",
+  "wordLookup.externalDict": "{dict} で調べる",
+
   "account.closeLabel": "アカウントと設定を閉じる",
   "account.sheetLabel": "アカウントと設定",
   "account.title": "アカウントと設定",

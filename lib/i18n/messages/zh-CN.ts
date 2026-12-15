@@ -55,6 +55,12 @@ export const zhCN = {
   "listening.replay": "重播",
   "listening.revealTranslation": "点击显示译文",
 
+  "wordLookup.dialogLabel": "单词释义",
+  "wordLookup.close": "关闭",
+  "wordLookup.conjugationsLabel": "变形与活用",
+  "wordLookup.sensesLabel": "释义",
+  "wordLookup.externalDict": "在 {dict} 查看",
+
   "account.closeLabel": "关闭账号与设置",
   "account.sheetLabel": "账号与设置",
   "account.title": "账号与设置",

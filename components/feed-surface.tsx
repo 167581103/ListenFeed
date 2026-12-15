@@ -11,6 +11,8 @@ import { CardStage } from "./card-stage";
 import { useI18n } from "./i18n-provider";
 import { ListeningSheet } from "./listening-sheet";
 import type { TranscriptStageState } from "./templates/composite/composite-template";
+import type { SelectedWord } from "./tokenized-sentence";
+import { WordLookupPopup } from "./word-lookup-popup";
 
 export function FeedSurface({
   item,
@@ -43,6 +45,7 @@ export function FeedSurface({
   const [listeningCompleted, setListeningCompleted] = useState(false);
   const [revealedTranslations, setRevealedTranslations] = useState<number[]>([]);
   const [transcriptViewOpen, setTranscriptViewOpen] = useState(false);
+  const [selectedWord, setSelectedWord] = useState<SelectedWord | null>(null);
   const hasInitialTranscript = segments.length > 0 || Boolean(item.notes);
   const [stageState, setStageState] = useState<TranscriptStageState>(() => ({
     canToggleView: hasInitialTranscript,
@@ -114,6 +117,7 @@ export function FeedSurface({
 
   const showSentence = (nextIndex: number) => {
     const clamped = clampSentenceIndex(nextIndex, segments.length);
+    setSelectedWord(null);
     setIndex(clamped);
     playSegment(clamped);
   };
@@ -126,6 +130,7 @@ export function FeedSurface({
   const jumpToSentence = (sentenceIndex: number) => {
     const next = clampSentenceIndex(sentenceIndex, segments.length);
     indexRef.current = next;
+    setSelectedWord(null);
     setIndex(next);
     onOpenListening();
   };
@@ -166,10 +171,12 @@ export function FeedSurface({
 
   const handleToggleTranscript = () => {
     if (!stageState.canToggleView) return;
+    setSelectedWord(null);
     setTranscriptViewOpen((open) => !open);
   };
 
   const handleResetListening = useCallback(() => {
+    setSelectedWord(null);
     setUnderstood([]);
     setListeningCompleted(false);
   }, []);
@@ -179,6 +186,11 @@ export function FeedSurface({
   const segment = segments[index] ?? null;
   const progress = isActive ? audio.progress : 0;
   const transcriptUnlocked = stageState.unlocked || listeningCompleted;
+  const expectedWordScope = listeningOpen ? `listening-${index}:` : transcriptViewOpen ? "presentation-" : "";
+  const activeSelectedWord =
+    isActive && selectedWord && expectedWordScope !== "" && selectedWord.tokenKey.startsWith(expectedWordScope)
+      ? selectedWord
+      : null;
 
   return (
     <article className="surface">
@@ -196,7 +208,12 @@ export function FeedSurface({
             progress={progress}
             transcriptViewOpen={transcriptViewOpen}
             externalUnlocked={listeningCompleted}
-            onTranscriptViewChange={setTranscriptViewOpen}
+            activeWordKey={activeSelectedWord?.tokenKey ?? null}
+            onSelectWord={setSelectedWord}
+            onTranscriptViewChange={(open) => {
+              setSelectedWord(null);
+              setTranscriptViewOpen(open);
+            }}
             onTranscriptStateChange={handleStageStateChange}
             onResetListening={handleResetListening}
             onJumpToSentence={jumpToSentence}
@@ -210,10 +227,14 @@ export function FeedSurface({
             index={index}
             total={segments.length}
             segment={segment}
+            glossary={item.glossary}
+            activeWordKey={activeSelectedWord?.tokenKey ?? null}
             revealed={revealed}
             translationRevealed={translationRevealed}
             notes={item.notes}
+            onSelectWord={setSelectedWord}
             onClose={() => {
+              setSelectedWord(null);
               leaveListening();
               onCloseListening();
             }}
@@ -227,6 +248,12 @@ export function FeedSurface({
             }}
           />
         )}
+
+        <WordLookupPopup
+          selection={activeSelectedWord}
+          language={item.features?.language}
+          onClose={() => setSelectedWord(null)}
+        />
       </div>
 
       {!listeningOpen && (

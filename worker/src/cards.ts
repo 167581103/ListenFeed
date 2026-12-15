@@ -257,6 +257,102 @@ export async function upsertCard(env: Env, sql: Sql, actor: Actor, tool: UpsertT
   };
 }
 
+export async function getCard(
+  sql: Sql,
+  actor: Actor,
+  externalId: string,
+  visibility: "public" | "private",
+) {
+  if (visibility === "private") requireScope(actor, "private:read");
+  const ownerId = visibility === "private" ? actor.id : null;
+  const row = await one(
+    sql,
+    `SELECT fi.id, fi.external_id, fi.visibility, fi.status, fi.published_seq, fi.content_version,
+            fi.audio_asset_id, fi.template_id, fi.template_version, fi.card_data, fi.glossary,
+            fi.language, fi.level, fi.proficiency, fi.source_kind, fi.source_meta,
+            (SELECT json_agg(json_build_object(
+                'speaker', t.speaker_label,
+                'line', t.line,
+                'translation', t.translation,
+                'terms', t.terms,
+                'tokens', t.tokens,
+                'i18n', t.i18n,
+                'startMs', t.start_ms,
+                'endMs', t.end_ms
+              ) ORDER BY t.position)
+               FROM transcript_lines t WHERE t.feed_item_id = fi.id) AS transcript,
+            COALESCE((
+              SELECT json_agg(p.slug ORDER BY p.slug)
+                FROM feed_item_pools fip
+                JOIN pools p ON p.id = fip.pool_id
+               WHERE fip.feed_item_id = fi.id
+            ), '[]'::json) AS tags
+       FROM feed_items fi
+      WHERE fi.external_id = $1
+        AND fi.visibility = $2
+        AND fi.owner_id IS NOT DISTINCT FROM $3::uuid`,
+    [externalId, visibility, ownerId],
+  );
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Card not found");
+  const rawTranscript = Array.isArray(row.transcript) ? row.transcript : [];
+  const transcript = rawTranscript.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const lineRow = entry as Record<string, unknown>;
+    if (typeof lineRow.line !== "string") return [];
+    const i18n =
+      lineRow.i18n && typeof lineRow.i18n === "object" && !Array.isArray(lineRow.i18n)
+        ? (lineRow.i18n as Record<string, unknown>)
+        : null;
+    const speaker = i18n?.speaker ?? lineRow.speaker ?? "";
+    const translation = i18n?.translation ?? lineRow.translation ?? undefined;
+    const terms = i18n?.terms ?? (Array.isArray(lineRow.terms) ? lineRow.terms : []);
+    return [
+      {
+        speaker,
+        line: lineRow.line,
+        ...(translation != null ? { translation } : {}),
+        terms,
+        ...(Array.isArray(lineRow.tokens) && lineRow.tokens.length > 0 ? { tokens: lineRow.tokens } : {}),
+        ...(typeof lineRow.startMs === "number" ? { startMs: lineRow.startMs } : {}),
+        ...(typeof lineRow.endMs === "number" ? { endMs: lineRow.endMs } : {}),
+      },
+    ];
+  });
+  const sourceMeta =
+    row.source_meta && typeof row.source_meta === "object" && !Array.isArray(row.source_meta)
+      ? (row.source_meta as Record<string, unknown>)
+      : null;
+  const source =
+    typeof row.source_kind === "string" && row.source_kind !== ""
+      ? {
+          kind: row.source_kind,
+          ...(typeof sourceMeta?.agent === "string" ? { agent: sourceMeta.agent } : {}),
+          ...(typeof sourceMeta?.url === "string" ? { url: sourceMeta.url } : {}),
+        }
+      : undefined;
+  return {
+    cardId: String(row.id),
+    externalId: String(row.external_id),
+    visibility: String(row.visibility),
+    status: String(row.status),
+    seq: row.published_seq == null ? null : Number(row.published_seq),
+    version: Number(row.content_version ?? 1),
+    tags: Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === "string") : [],
+    templateId: typeof row.template_id === "string" ? row.template_id : null,
+    templateVersion: row.template_version == null ? null : Number(row.template_version),
+    audioAssetId: String(row.audio_asset_id),
+    data: row.card_data ?? null,
+    transcript,
+    ...(row.glossary && typeof row.glossary === "object" ? { glossary: row.glossary } : {}),
+    features: {
+      ...(typeof row.language === "string" ? { language: row.language } : {}),
+      ...(typeof row.level === "string" ? { level: row.level } : {}),
+      ...(typeof row.proficiency === "string" ? { proficiency: row.proficiency } : {}),
+    },
+    ...(source ? { source } : {}),
+  };
+}
+
 export async function publishPool(env: Env, sql: Sql, actor: Actor, visibility: "public" | "private", tags?: string[]) {
   if (visibility === "private") requireScope(actor, "private:write");
   else requireScope(actor, "public:publish");
@@ -342,6 +438,7 @@ async function writeCard(
   const level = tool.features.level ?? "A1";
   const mode = cardLearningMode(tool);
   const sourceMeta = tool.source ? { agent: tool.source.agent ?? null, url: tool.source.url ?? null } : null;
+  const glossaryJson = tool.glossary ? JSON.stringify(tool.glossary) : null;
   if (!existing) {
     const slug = tool.visibility === "private" ? `p:${actorId}:${tool.externalId}` : `pub:${tool.externalId}`;
     const inserted = await one(
@@ -349,11 +446,11 @@ async function writeCard(
       `INSERT INTO feed_items (
          slug, external_id, title, eyebrow, level, question, explanation, audio_asset_id, status,
          learning_mode, language, proficiency, visibility, owner_id, template_id, template_version,
-         card_data, source_kind, source_meta, content_version, published_seq, published_at
+         card_data, glossary, source_kind, source_meta, content_version, published_seq, published_at
        ) VALUES (
          $1, $2, $3, $4, $5, $3, $6, $7, $8::feed_status,
          $9, $10, $11, $12, $13, $14, 1,
-         $15::jsonb, $16, $17::jsonb, 1,
+         $15::jsonb, $16::jsonb, $17, $18::jsonb, 1,
          CASE WHEN $8::feed_status = 'published'::feed_status THEN nextval('feed_publish_seq') ELSE NULL END,
          CASE WHEN $8::feed_status = 'published'::feed_status THEN now() ELSE NULL END
        )
@@ -374,6 +471,7 @@ async function writeCard(
         ownerId,
         tool.templateId,
         JSON.stringify(tool.data),
+        glossaryJson,
         tool.source?.kind ?? "agent",
         sourceMeta ? JSON.stringify(sourceMeta) : null,
       ],
@@ -390,8 +488,8 @@ async function writeCard(
     `UPDATE feed_items SET
        title = $2, eyebrow = $3, level = $4, question = $2, explanation = $5, audio_asset_id = $6,
        status = $7::feed_status, learning_mode = $8, language = $9, proficiency = $10, template_id = $11,
-       template_version = 1, card_data = $12::jsonb, source_kind = $13, source_meta = $14::jsonb,
-       content_version = $15, updated_at = now(),
+       template_version = 1, card_data = $12::jsonb, glossary = $13::jsonb, source_kind = $14, source_meta = $15::jsonb,
+       content_version = $16, updated_at = now(),
        published_seq = CASE
          WHEN $7::feed_status = 'published'::feed_status THEN COALESCE(published_seq, nextval('feed_publish_seq'))
          ELSE published_seq END,
@@ -411,6 +509,7 @@ async function writeCard(
       tool.features.proficiency ?? null,
       tool.templateId,
       JSON.stringify(tool.data),
+      glossaryJson,
       tool.source?.kind ?? "agent",
       sourceMeta ? JSON.stringify(sourceMeta) : null,
       version,
@@ -448,10 +547,11 @@ async function replaceChildren(sql: Sql, feedItemId: string, tool: UpsertTool, p
     if (isLocalizedMap(line.translation)) i18nPayload.translation = line.translation;
     if (isLocalizedMap(line.terms)) i18nPayload.terms = line.terms;
     const i18nJson = Object.keys(i18nPayload).length > 0 ? JSON.stringify(i18nPayload) : null;
+    const tokensJson = line.tokens && line.tokens.length > 0 ? JSON.stringify(line.tokens) : null;
     await sql.query(
       `INSERT INTO transcript_lines
-         (feed_item_id, speaker_key, speaker_label, line, translation, terms, i18n, position, start_ms, end_ms)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
+         (feed_item_id, speaker_key, speaker_label, line, translation, terms, tokens, i18n, position, start_ms, end_ms)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11)`,
       [
         feedItemId,
         `l${index}`,
@@ -459,6 +559,7 @@ async function replaceChildren(sql: Sql, feedItemId: string, tool: UpsertTool, p
         line.line,
         line.translation == null ? null : resolveLocalizedText(line.translation, DEFAULT_LOCALE),
         resolveLocalizedTerms(line.terms, DEFAULT_LOCALE),
+        tokensJson,
         i18nJson,
         index,
         line.startMs ?? null,
