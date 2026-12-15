@@ -279,6 +279,14 @@ export function toolCatalog(): unknown[] {
                       ref: { type: "string" },
                       clickable: { type: "boolean" },
                       formId: { type: "string", enum: [...FORM_IDS] },
+                      formChain: {
+                        type: "array",
+                        minItems: 1,
+                        maxItems: 4,
+                        items: { type: "string", enum: [...FORM_IDS] },
+                        description:
+                          "Ordered pure inflection chain for compound verb forms, e.g. [\"passive\", \"te\"] for 言われて. Split Vて + auxiliary verbs like います into separate tokens rather than putting aspect in formChain.",
+                      },
                       senseIndex: { type: "integer", minimum: 0 },
                     },
                   },

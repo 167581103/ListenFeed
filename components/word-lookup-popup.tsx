@@ -12,6 +12,7 @@ import {
   orderConjugations,
   orderSenses,
   resolveExternalDictionary,
+  resolveFormChainLabel,
   resolveFormLabel,
   resolvePosLabel,
 } from "@/lib/word-lookup";
@@ -277,7 +278,18 @@ export function WordLookupPopup({
   if (!selection) return null;
 
   const { token, entry } = selection;
-  const conjugations = orderConjugations(buildConjugations(entry), token.formId);
+  const effectiveChain =
+    token.formChain && token.formChain.length > 0
+      ? token.formChain
+      : token.formId
+        ? [token.formId]
+        : [];
+  const isCompoundForm = effectiveChain.length >= 2;
+  const singleActiveFormId = effectiveChain.length === 1 ? effectiveChain[0] : undefined;
+  const conjugations = orderConjugations(buildConjugations(entry), singleActiveFormId);
+  const compoundLabel = isCompoundForm
+    ? resolveFormChainLabel(effectiveChain, entry.pos, translationLocale)
+    : null;
   const rankedSenses = orderSenses(entry.senses, token.senseIndex ?? 0);
   const dict = resolveExternalDictionary(entry.lemma, language, translationLocale);
 
@@ -316,15 +328,21 @@ export function WordLookupPopup({
           </button>
         </div>
 
-        {conjugations.length > 0 && (
+        {(compoundLabel !== null || conjugations.length > 0) && (
           <div
             className="word-lookup-forms"
             role="list"
             aria-label={t("wordLookup.conjugationsLabel")}
             onPointerDown={stopShellSwipe}
           >
+            {compoundLabel !== null && (
+              <div role="listitem" className="word-lookup-form active">
+                <span className="word-lookup-form-label">{compoundLabel}</span>
+                <span className="word-lookup-form-surface">{token.text}</span>
+              </div>
+            )}
             {conjugations.map((tag, index) => {
-              const active = index === 0 && tag.id === token.formId;
+              const active = !isCompoundForm && index === 0 && tag.id === singleActiveFormId;
               return (
                 <div
                   key={tag.id}

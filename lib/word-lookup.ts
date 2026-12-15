@@ -41,6 +41,10 @@ export const JAPANESE_VERB_FORMS = [
   "ta",
   "nai",
   "potential",
+  "passive",
+  "causative",
+  "causative_passive",
+  "imperative",
   "ba",
   "volitional",
 ] as const;
@@ -98,6 +102,8 @@ export type TextToken = {
   ref?: string;
   clickable?: boolean;
   formId?: FormId;
+  /** Ordered pure inflection chain for compound forms, e.g. ["passive", "te"] for 言われて. */
+  formChain?: FormId[];
   senseIndex?: number;
 };
 
@@ -182,6 +188,10 @@ const FORM_LABELS: Record<FormId, Record<Locale, string>> = {
   ta: { "zh-CN": "た形", en: "ta", ja: "た形" },
   nai: { "zh-CN": "ない形", en: "nai", ja: "ない形" },
   potential: { "zh-CN": "可能形", en: "potential", ja: "可能形" },
+  passive: { "zh-CN": "被动形", en: "passive", ja: "受身形" },
+  causative: { "zh-CN": "使役形", en: "causative", ja: "使役形" },
+  causative_passive: { "zh-CN": "使役被动形", en: "causative-passive", ja: "使役受身形" },
+  imperative: { "zh-CN": "命令形", en: "imperative", ja: "命令形" },
   ba: { "zh-CN": "ば形", en: "ba", ja: "ば形" },
   volitional: { "zh-CN": "意向形", en: "volitional", ja: "意向形" },
   ku: { "zh-CN": "く形", en: "ku", ja: "く形" },
@@ -227,6 +237,23 @@ export function resolveFormLabel(formId: FormId, pos: PosCode, locale: Locale): 
     return resolveLocalizedText(NA_STEM_LABEL, locale);
   }
   return resolveLocalizedText(FORM_LABELS[formId], locale);
+}
+
+export function resolveFormChainLabel(
+  chain: readonly FormId[],
+  pos: PosCode,
+  locale: Locale,
+): string {
+  if (chain.length === 0) return "";
+  if (chain.length === 1) return resolveFormLabel(chain[0], pos, locale);
+  const parts = chain.map((id, index) => {
+    const label = resolveFormLabel(id, pos, locale);
+    if (index < chain.length - 1 && (locale === "zh-CN" || locale === "ja") && label.endsWith("形")) {
+      return label.slice(0, -1);
+    }
+    return label;
+  });
+  return parts.join(locale === "ja" ? "・" : " · ");
 }
 
 export function allowedFormIdsForPos(pos: PosCode): readonly FormId[] {
@@ -414,10 +441,18 @@ export function buildConjugations(entry: GlossaryEntry): ConjugationTag[] {
   }
 
   const overrides = new Map(entry.forms.map((item) => [item.id, item.surface]));
-  return generated.map((tag) => ({
+  const merged = generated.map((tag) => ({
     id: tag.id,
     surface: overrides.get(tag.id) ?? tag.surface,
   }));
+  const seen = new Set(merged.map((tag) => tag.id));
+  for (const item of entry.forms) {
+    if (!seen.has(item.id)) {
+      merged.push({ id: item.id, surface: item.surface });
+      seen.add(item.id);
+    }
+  }
+  return merged;
 }
 
 export function orderConjugations(tags: ConjugationTag[], activeFormId?: FormId): ConjugationTag[] {
@@ -730,6 +765,34 @@ export function normalizeTokens(
       }
     }
 
+    let formChain: FormId[] | undefined;
+    if (row.formChain != null) {
+      if (!Array.isArray(row.formChain) || row.formChain.length === 0 || row.formChain.length > 4) {
+        errors.push({
+          path: `${tokenPath}.formChain`,
+          message: "formChain must be an array of 1 to 4 valid formIds",
+        });
+        tokenFailed = true;
+      } else if (!ref) {
+        errors.push({ path: `${tokenPath}.formChain`, message: "formChain requires ref" });
+        tokenFailed = true;
+      } else {
+        const parsedChain: FormId[] = [];
+        for (const [chainIndex, itemId] of row.formChain.entries()) {
+          if (!isFormId(itemId)) {
+            errors.push({
+              path: `${tokenPath}.formChain.${chainIndex}`,
+              message: "invalid formId in formChain",
+            });
+            tokenFailed = true;
+          } else {
+            parsedChain.push(itemId);
+          }
+        }
+        if (parsedChain.length > 0) formChain = parsedChain;
+      }
+    }
+
     let senseIndex: number | undefined;
     if (row.senseIndex != null) {
       if (typeof row.senseIndex !== "number" || !Number.isInteger(row.senseIndex) || row.senseIndex < 0) {
@@ -753,6 +816,7 @@ export function normalizeTokens(
       ...(ref !== undefined ? { ref } : {}),
       ...(clickable !== undefined ? { clickable } : {}),
       ...(formId !== undefined ? { formId } : {}),
+      ...(formChain !== undefined ? { formChain } : {}),
       ...(senseIndex !== undefined ? { senseIndex } : {}),
     });
   }
@@ -795,17 +859,61 @@ export function validateTokenGlossaryRefs(
         message: `senseIndex must be less than glossary.${token.ref}.senses length (${entry.senses.length})`,
       });
     }
-    if (token.formId != null) {
+    if (token.formId != null || (token.formChain && token.formChain.length > 0)) {
       const available = new Set<FormId>(allowedFormIdsForPos(entry.pos));
       for (const override of entry.forms ?? []) available.add(override.id);
-      if (!available.has(token.formId)) {
+      if (token.formId != null && !available.has(token.formId)) {
         errors.push({
           path: `${tokenPath}.formId`,
           message: `formId "${token.formId}" is not valid for pos "${entry.pos}"`,
         });
       }
+      if (token.formChain) {
+        for (const [chainIndex, stepId] of token.formChain.entries()) {
+          if (!available.has(stepId)) {
+            errors.push({
+              path: `${tokenPath}.formChain.${chainIndex}`,
+              message: `formId "${stepId}" is not valid for pos "${entry.pos}"`,
+            });
+          }
+        }
+      }
     }
   }
+}
+
+const SPECIAL_POLITE_V5R = new Set([
+  "いらっしゃる",
+  "おっしゃる",
+  "仰る",
+  "くださる",
+  "下さる",
+  "なさる",
+  "為さる",
+  "ござる",
+]);
+
+const U_ONBIN_V5U = new Set(["問う", "とう", "乞う", "こう", "請う"]);
+
+const COMPOUND_II_ADJECTIVES = new Set([
+  "いい",
+  "かっこいい",
+  "格好いい",
+  "カッコいい",
+  "心地いい",
+  "ここちいい",
+  "居心地いい",
+  "住み心地いい",
+  "気持ちいい",
+  "きもちいい",
+  "調子いい",
+  "頭いい",
+  "仲いい",
+  "運いい",
+]);
+
+function isYoiConjugatingIAdj(lemma: string): boolean {
+  return COMPOUND_II_ADJECTIVES.has(lemma) || lemma.endsWith("がいい");
 }
 
 function generateJapaneseConjugations(entry: GlossaryEntry): ConjugationTag[] {
@@ -813,16 +921,28 @@ function generateJapaneseConjugations(entry: GlossaryEntry): ConjugationTag[] {
 
   if (pos === "v1" && lemma.endsWith("る")) {
     const stem = lemma.slice(0, -1);
-    return [
+    const isDekiru = lemma === "できる" || lemma === "出来る";
+    const tags: ConjugationTag[] = [
       { id: "dict", surface: lemma },
       { id: "masu", surface: `${stem}ます` },
       { id: "te", surface: `${stem}て` },
       { id: "ta", surface: `${stem}た` },
       { id: "nai", surface: `${stem}ない` },
-      { id: "potential", surface: `${stem}られる` },
+    ];
+    if (!isDekiru) {
+      tags.push(
+        { id: "potential", surface: `${stem}られる` },
+        { id: "passive", surface: `${stem}られる` },
+        { id: "causative", surface: `${stem}させる` },
+        { id: "causative_passive", surface: `${stem}させられる` },
+        { id: "imperative", surface: `${stem}ろ` },
+      );
+    }
+    tags.push(
       { id: "ba", surface: `${stem}れば` },
       { id: "volitional", surface: `${stem}よう` },
-    ];
+    );
+    return tags;
   }
 
   if (pos === "vk") {
@@ -835,6 +955,10 @@ function generateJapaneseConjugations(entry: GlossaryEntry): ConjugationTag[] {
         { id: "ta", surface: `${prefix}来た` },
         { id: "nai", surface: `${prefix}来ない` },
         { id: "potential", surface: `${prefix}来られる` },
+        { id: "passive", surface: `${prefix}来られる` },
+        { id: "causative", surface: `${prefix}来させる` },
+        { id: "causative_passive", surface: `${prefix}来させられる` },
+        { id: "imperative", surface: `${prefix}来い` },
         { id: "ba", surface: `${prefix}来れば` },
         { id: "volitional", surface: `${prefix}来よう` },
       ];
@@ -848,6 +972,10 @@ function generateJapaneseConjugations(entry: GlossaryEntry): ConjugationTag[] {
         { id: "ta", surface: `${prefix}きた` },
         { id: "nai", surface: `${prefix}こない` },
         { id: "potential", surface: `${prefix}こられる` },
+        { id: "passive", surface: `${prefix}こられる` },
+        { id: "causative", surface: `${prefix}こさせる` },
+        { id: "causative_passive", surface: `${prefix}こさせられる` },
+        { id: "imperative", surface: `${prefix}こい` },
         { id: "ba", surface: `${prefix}くれば` },
         { id: "volitional", surface: `${prefix}こよう` },
       ];
@@ -855,15 +983,19 @@ function generateJapaneseConjugations(entry: GlossaryEntry): ConjugationTag[] {
     return [];
   }
 
-  if (pos === "vs" && lemma.endsWith("する")) {
-    const prefix = lemma.slice(0, -2);
+  if (pos === "vs") {
+    const prefix = lemma.endsWith("する") ? lemma.slice(0, -2) : lemma;
     return [
-      { id: "dict", surface: lemma },
+      { id: "dict", surface: `${prefix}する` },
       { id: "masu", surface: `${prefix}します` },
       { id: "te", surface: `${prefix}して` },
       { id: "ta", surface: `${prefix}した` },
       { id: "nai", surface: `${prefix}しない` },
       { id: "potential", surface: `${prefix}できる` },
+      { id: "passive", surface: `${prefix}される` },
+      { id: "causative", surface: `${prefix}させる` },
+      { id: "causative_passive", surface: `${prefix}させられる` },
+      { id: "imperative", surface: `${prefix}しろ` },
       { id: "ba", surface: `${prefix}すれば` },
       { id: "volitional", surface: `${prefix}しよう` },
     ];
@@ -888,21 +1020,49 @@ function generateJapaneseConjugations(entry: GlossaryEntry): ConjugationTag[] {
   const godan = godanTable[pos];
   if (godan && lemma.endsWith(godan.ending)) {
     const stem = lemma.slice(0, -1);
-    const naiSurface = pos === "v5r" && (lemma === "ある" || lemma === "有る") ? "ない" : `${stem}${godan.a}ない`;
-    return [
+    const isAru = pos === "v5r" && (lemma === "ある" || lemma === "有る");
+    const isWakaru = pos === "v5r" && (lemma === "わかる" || lemma === "分かる" || lemma === "解る" || lemma === "判る");
+    const isSpecialPolite = pos === "v5r" && SPECIAL_POLITE_V5R.has(lemma);
+    const isUOnbin = pos === "v5u" && U_ONBIN_V5U.has(lemma);
+
+    const masuSurface = isSpecialPolite ? `${stem}います` : `${stem}${godan.i}ます`;
+    const teSurface = isUOnbin ? `${stem}うて` : `${stem}${godan.te}`;
+    const taSurface = isUOnbin ? `${stem}うた` : `${stem}${godan.ta}`;
+    const naiSurface = isAru ? "ない" : `${stem}${godan.a}ない`;
+
+    const tags: ConjugationTag[] = [
       { id: "dict", surface: lemma },
-      { id: "masu", surface: `${stem}${godan.i}ます` },
-      { id: "te", surface: `${stem}${godan.te}` },
-      { id: "ta", surface: `${stem}${godan.ta}` },
+      { id: "masu", surface: masuSurface },
+      { id: "te", surface: teSurface },
+      { id: "ta", surface: taSurface },
       { id: "nai", surface: naiSurface },
-      { id: "potential", surface: `${stem}${godan.e}る` },
+    ];
+
+    if (!isAru && !isWakaru && !isSpecialPolite) {
+      tags.push({ id: "potential", surface: `${stem}${godan.e}る` });
+    }
+    if (!isAru && !isWakaru && !isSpecialPolite) {
+      tags.push({ id: "passive", surface: `${stem}${godan.a}れる` });
+    }
+    if (!isAru && !isSpecialPolite) {
+      tags.push(
+        { id: "causative", surface: `${stem}${godan.a}せる` },
+        { id: "causative_passive", surface: `${stem}${godan.a}せられる` },
+      );
+    }
+    if (!isAru && !isWakaru && lemma !== "ござる") {
+      tags.push({ id: "imperative", surface: isSpecialPolite ? `${stem}い` : `${stem}${godan.e}` });
+    }
+
+    tags.push(
       { id: "ba", surface: `${stem}${godan.e}ば` },
       { id: "volitional", surface: `${stem}${godan.o}う` },
-    ];
+    );
+    return tags;
   }
 
   if (pos === "adj-i" && lemma.endsWith("い")) {
-    const stem = lemma === "いい" ? "よ" : lemma.slice(0, -1);
+    const stem = isYoiConjugatingIAdj(lemma) ? `${lemma.slice(0, -2)}よ` : lemma.slice(0, -1);
     return [
       { id: "dict", surface: lemma },
       { id: "ku", surface: `${stem}く` },

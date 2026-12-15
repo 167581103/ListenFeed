@@ -11,6 +11,7 @@ import {
   orderConjugations,
   orderSenses,
   resolveExternalDictionary,
+  resolveFormChainLabel,
   resolveFormLabel,
   resolvePosLabel,
   type GlossaryEntry,
@@ -103,6 +104,10 @@ test("buildConjugations generates deterministic fixed-order Japanese conjugation
       ["ta", "積もった"],
       ["nai", "積もらない"],
       ["potential", "積もれる"],
+      ["passive", "積もられる"],
+      ["causative", "積もらせる"],
+      ["causative_passive", "積もらせられる"],
+      ["imperative", "積もれ"],
       ["ba", "積もれば"],
       ["volitional", "積もろう"],
     ],
@@ -112,7 +117,19 @@ test("buildConjugations generates deterministic fixed-order Japanese conjugation
   assert.equal(ordered[0].id, "te");
   assert.deepEqual(
     ordered.slice(1).map((t) => t.id),
-    ["dict", "masu", "ta", "nai", "potential", "ba", "volitional"],
+    [
+      "dict",
+      "masu",
+      "ta",
+      "nai",
+      "potential",
+      "passive",
+      "causative",
+      "causative_passive",
+      "imperative",
+      "ba",
+      "volitional",
+    ],
   );
 
   const iku = buildConjugations({ lemma: "行く", pos: "v5k-s", senses: [{ en: "to go" }] });
@@ -365,4 +382,142 @@ test("published item, snapshot, and card instance preserve glossary and transcri
   assert.equal(card.language, "ja");
   assert.ok(card.glossary?.naru);
   assert.equal(card.transcript[0].tokens?.[13].formId, "te");
+});
+
+test("buildConjugations handles passive/causative/imperative and Japanese irregulars accurately", () => {
+  // v5u standard: 言う
+  const iu = buildConjugations({ lemma: "言う", reading: "いう", pos: "v5u", senses: [{ en: "to say" }] });
+  assert.equal(iu.find((t) => t.id === "passive")?.surface, "言われる");
+  assert.equal(iu.find((t) => t.id === "causative")?.surface, "言わせる");
+  assert.equal(iu.find((t) => t.id === "causative_passive")?.surface, "言わせられる");
+  assert.equal(iu.find((t) => t.id === "imperative")?.surface, "言え");
+
+  // Special polite v5r: いらっしゃる / くださる / ござる
+  const irassharu = buildConjugations({ lemma: "いらっしゃる", pos: "v5r", senses: [{ en: "to go/come (honorific)" }] });
+  assert.equal(irassharu.find((t) => t.id === "masu")?.surface, "いらっしゃいます");
+  assert.equal(irassharu.find((t) => t.id === "imperative")?.surface, "いらっしゃい");
+  assert.equal(irassharu.find((t) => t.id === "potential"), undefined);
+
+  const gozaru = buildConjugations({ lemma: "ござる", pos: "v5r", senses: [{ en: "to be (polite)" }] });
+  assert.equal(gozaru.find((t) => t.id === "masu")?.surface, "ございます");
+  assert.equal(gozaru.find((t) => t.id === "imperative"), undefined);
+
+  // U-onbin v5u: 問う
+  const tou = buildConjugations({ lemma: "問う", reading: "とう", pos: "v5u", senses: [{ en: "to ask" }] });
+  assert.equal(tou.find((t) => t.id === "te")?.surface, "問うて");
+  assert.equal(tou.find((t) => t.id === "ta")?.surface, "問うた");
+
+  // Defective / inherently stative verbs omit non-existent forms
+  const aru = buildConjugations({ lemma: "ある", pos: "v5r", senses: [{ en: "to exist" }] });
+  assert.equal(aru.find((t) => t.id === "nai")?.surface, "ない");
+  assert.equal(aru.find((t) => t.id === "potential"), undefined);
+  assert.equal(aru.find((t) => t.id === "passive"), undefined);
+  assert.equal(aru.find((t) => t.id === "imperative"), undefined);
+
+  const dekiru = buildConjugations({ lemma: "できる", pos: "v1", senses: [{ en: "can do" }] });
+  assert.equal(dekiru.find((t) => t.id === "potential"), undefined);
+  assert.equal(dekiru.find((t) => t.id === "passive"), undefined);
+
+  const wakaru = buildConjugations({ lemma: "わかる", pos: "v5r", senses: [{ en: "to understand" }] });
+  assert.equal(wakaru.find((t) => t.id === "potential"), undefined);
+
+  // vs stem without trailing する
+  const benkyou = buildConjugations({ lemma: "勉強", reading: "べんきょう", pos: "vs", senses: [{ en: "to study" }] });
+  assert.equal(benkyou.find((t) => t.id === "dict")?.surface, "勉強する");
+  assert.equal(benkyou.find((t) => t.id === "passive")?.surface, "勉強される");
+
+  // Compound 〜いい vs regular 〜い (かわいい must NOT turn into かわよく!)
+  const kakkoii = buildConjugations({ lemma: "かっこいい", pos: "adj-i", senses: [{ en: "cool" }] });
+  assert.equal(kakkoii.find((t) => t.id === "ku")?.surface, "かっこよく");
+  assert.equal(kakkoii.find((t) => t.id === "katta")?.surface, "かっこよかった");
+
+  const tsugou = buildConjugations({ lemma: "都合がいい", pos: "adj-i", senses: [{ en: "convenient" }] });
+  assert.equal(tsugou.find((t) => t.id === "ku")?.surface, "都合がよく");
+
+  const kawaii = buildConjugations({ lemma: "かわいい", pos: "adj-i", senses: [{ en: "cute" }] });
+  assert.equal(kawaii.find((t) => t.id === "ku")?.surface, "かわいく");
+  assert.equal(kawaii.find((t) => t.id === "katta")?.surface, "かわいかった");
+});
+
+test("formChain validates cleanly in upsert_card and formats localized chain labels", () => {
+  assert.equal(resolveFormChainLabel(["passive", "te"], "v5u", "zh-CN"), "被动 · て形");
+  assert.equal(resolveFormChainLabel(["passive", "te"], "v5u", "ja"), "受身・て形");
+  assert.equal(resolveFormChainLabel(["passive", "te"], "v5u", "en"), "passive · te");
+  assert.equal(resolveFormChainLabel(["potential", "nai", "ta"], "v1", "zh-CN"), "可能 · ない · た形");
+
+  const ok = parseToolCall("upsert_card", {
+    externalId: "jp-formchain-1",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    features: { language: "ja" },
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      iu: { lemma: "言う", reading: "いう", pos: "v5u", senses: [{ en: "to say", "zh-CN": "说" }] },
+      teiru: { lemma: "ている", reading: "ている", pos: "expression", senses: [{ en: "progressive/resultative state", "zh-CN": "表示进行或状态持续" }] },
+    },
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: "戸隠山になったと言われています。",
+        tokens: [
+          { text: "戸隠山になったと" },
+          { text: "言われて", ref: "iu", formChain: ["passive", "te"], senseIndex: 0 },
+          { text: "います", ref: "teiru", senseIndex: 0 },
+          { text: "。" },
+        ],
+      },
+    ],
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok && ok.tool.name === "upsert_card") {
+    assert.deepEqual(ok.tool.transcript[0].tokens?.[1].formChain, ["passive", "te"]);
+  }
+
+  // Rejects formChain incompatible with pos (e.g. adj-i form on a verb)
+  const badStep = parseToolCall("upsert_card", {
+    externalId: "jp-formchain-bad",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      iu: { lemma: "言う", reading: "いう", pos: "v5u", senses: [{ en: "to say" }] },
+    },
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: "言われて",
+        tokens: [{ text: "言われて", ref: "iu", formChain: ["passive", "katta"] }],
+      },
+    ],
+  });
+  assert.equal(badStep.ok, false);
+  if (!badStep.ok) assert.equal(badStep.error.code, "INVALID_TEMPLATE_DATA");
+
+  // Rejects empty formChain
+  const emptyChain = parseToolCall("upsert_card", {
+    externalId: "jp-formchain-empty",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      iu: { lemma: "言う", reading: "いう", pos: "v5u", senses: [{ en: "to say" }] },
+    },
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: "言われて",
+        tokens: [{ text: "言われて", ref: "iu", formChain: [] }],
+      },
+    ],
+  });
+  assert.equal(emptyChain.ok, false);
 });

@@ -77,7 +77,7 @@ export function extractCardOccurrences(
         linePosition,
         tokenIndex,
         surface: token.text,
-        formId: token.formId ?? null,
+        formId: token.formId ?? token.formChain?.[0] ?? null,
         senseIndex,
         lineText: line.line,
         lineTranslation: line.translation ?? null,
