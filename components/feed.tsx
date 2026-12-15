@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { preferredAudioTrack } from "@/lib/audio-preload";
 import type { FeedPool } from "@/lib/feed-source";
+import { resolveLocalizedText } from "@/lib/i18n";
 import { mediaUrl } from "@/lib/media";
 import { loadPool, poolKey, savePool } from "@/lib/pool-selection";
 import {
@@ -159,7 +160,7 @@ function FeedScroller({
   onOpenListening: () => void;
   onWordLookupOpenChange: (open: boolean) => void;
 }) {
-  const { t, formatError } = useI18n();
+  const { locale, t, formatError } = useI18n();
   const { entries, activeKey, ready, error, registerActive } = useFeed(pool);
 
   const activeIndex = entries.findIndex((entry) => entry.key === activeKey);
@@ -167,12 +168,22 @@ function FeedScroller({
   const nextEntry = activeIndex >= 0 ? entries[activeIndex + 1] ?? null : null;
   const activeAudioUrl = activeEntry ? mediaUrl(preferredAudioTrack(activeEntry.item.audio)) : null;
   const nextAudioUrl = nextEntry ? mediaUrl(preferredAudioTrack(nextEntry.item.audio)) : null;
+  const activeTitle = activeEntry
+    ? resolveLocalizedText(activeEntry.item.data?.title, locale) || activeEntry.item.question
+    : "";
 
   const { audioRef, audioProps, controller: audio } = useFeedAudio({
     activeKey,
     activeUrl: activeAudioUrl,
     nextUrl: nextAudioUrl,
     paused: panel === "account",
+    metadata: activeEntry
+      ? {
+          title: activeTitle,
+          artist: "ListenFeed",
+          album: `#${activeEntry.item.seq}`,
+        }
+      : null,
   });
 
   const settleActive = useCallback((key: string) => {
