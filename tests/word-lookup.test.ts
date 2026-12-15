@@ -197,7 +197,17 @@ test("resolveExternalDictionary maps language and translationLocale using lemma"
   assert.equal(resolveFormLabel("dict", "adj-na", "ja"), "語幹");
   assert.equal(
     deriveVocabKey("ja", { lemma: "積もる", reading: "つもる", pos: "v5r", senses: [{ en: "pile up" }] }),
-    "ja:積もる:つもる",
+    "ja:積もる:つもる:v5r",
+  );
+  assert.equal(
+    deriveVocabKey("ja", {
+      lemma: "はし",
+      reading: "はし",
+      pos: "noun",
+      homonymId: 1,
+      senses: [{ en: "chopsticks" }],
+    }),
+    "ja:はし:はし:noun#1",
   );
 });
 

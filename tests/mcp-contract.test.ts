@@ -232,7 +232,7 @@ test("update_pool requires label or description and allows clearing description 
   }
 });
 
-test("delete_pool validates visibility and slug and toolCatalog exposes all 9 tools", () => {
+test("delete_pool validates visibility and slug and toolCatalog exposes all 10 tools", () => {
   const del = parseToolCall("delete_pool", { visibility: "private", slug: "old-pool" });
   assert.equal(del.ok, true);
   if (del.ok && del.tool.name === "delete_pool") {
@@ -251,6 +251,7 @@ test("delete_pool validates visibility and slug and toolCatalog exposes all 9 to
     "create_audio_upload",
     "upsert_card",
     "get_card",
+    "lookup_vocab",
     "publish_pool",
     "archive_card",
   ]);
