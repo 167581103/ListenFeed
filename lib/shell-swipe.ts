@@ -1,6 +1,21 @@
 export type ShellPanel = "main" | "account" | "listening";
 export type SwipeAxis = "none" | "x" | "y";
 
+type SelectionLike = {
+  isCollapsed: boolean;
+  toString(): string;
+};
+
+type TextInputLike = {
+  selectionStart?: number | null;
+  selectionEnd?: number | null;
+};
+
+export type SelectionDocumentLike = {
+  getSelection?: () => SelectionLike | null;
+  activeElement?: unknown;
+};
+
 /**
  * 左滑：手指从左向右（dx > 0），打开个人账号。
  * 右滑：手指从右向左（dx < 0），打开精听页。
@@ -21,4 +36,35 @@ export function swipeTarget(
   if (panel === "account") return "close";
   if (panel === "main") return "listening";
   return "none";
+}
+
+export function hasActiveTextSelection(doc?: SelectionDocumentLike | null): boolean {
+  const target = doc === undefined ? (typeof document !== "undefined" ? document : null) : doc;
+  if (!target) return false;
+  const selection = target.getSelection?.();
+  if (selection && !selection.isCollapsed && selection.toString().length > 0) {
+    return true;
+  }
+  const active = target.activeElement as TextInputLike | null | undefined;
+  if (
+    active &&
+    typeof active.selectionStart === "number" &&
+    typeof active.selectionEnd === "number" &&
+    active.selectionEnd > active.selectionStart
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function shouldIgnoreSwipeGesture(textSelected: boolean, wordLookupOpen: boolean): boolean {
+  return textSelected || wordLookupOpen;
+}
+
+export function shouldLockVerticalScroll(
+  panel: ShellPanel,
+  textSelected: boolean,
+  wordLookupOpen: boolean,
+): boolean {
+  return panel !== "main" || textSelected || wordLookupOpen;
 }

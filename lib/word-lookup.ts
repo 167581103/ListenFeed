@@ -108,6 +108,9 @@ export type GlossaryEntry = {
   senses: LocalizedText[];
   forms?: FormOverride[];
   key?: string;
+  vocabId?: string;
+  homonymId?: number;
+  externalRef?: string;
 };
 
 export type GlossaryMap = Record<string, GlossaryEntry>;
@@ -240,10 +243,152 @@ export function isTokenClickable(token: TextToken, glossary?: GlossaryMap): bool
   return Boolean(token.ref && glossary && glossary[token.ref]);
 }
 
-export function deriveVocabKey(language: string | undefined, entry: GlossaryEntry): string {
-  if (entry.key) return entry.key;
-  const lang = (language ?? "").trim().toLowerCase();
-  return `${lang}:${entry.lemma}:${entry.reading ?? ""}`;
+const VOCAB_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function normalizeLanguageCode(language: string | undefined): string {
+  const normalized = (language ?? "").trim().toLowerCase();
+  return normalized === "" ? "und" : normalized;
+}
+
+export function normalizeHomonymId(homonymId: number | undefined): number {
+  if (typeof homonymId !== "number" || !Number.isInteger(homonymId) || homonymId < 0) return 0;
+  return homonymId;
+}
+
+export function deriveVocabKey(
+  language: string | undefined,
+  entry: Pick<GlossaryEntry, "lemma" | "reading" | "pos" | "homonymId" | "key">,
+  options?: { ignoreExistingKey?: boolean },
+): string {
+  if (!options?.ignoreExistingKey && entry.key) return entry.key;
+  const lang = normalizeLanguageCode(language);
+  const lemma = entry.lemma.trim();
+  const reading = (entry.reading ?? "").trim();
+  const homonymId = normalizeHomonymId(entry.homonymId);
+  const base = `${lang}:${lemma}:${reading}:${entry.pos}`;
+  return homonymId > 0 ? `${base}#${homonymId}` : base;
+}
+
+export function mergeVocabSenses(
+  existing: LocalizedText[],
+  incoming: LocalizedText[],
+): { senses: LocalizedText[]; indexMap: number[]; changed: boolean } {
+  const merged: LocalizedText[] = existing.map((sense) =>
+    typeof sense === "string" ? sense : { ...sense },
+  );
+  const indexMap: number[] = [];
+  let changed = false;
+
+  for (const incomingSense of incoming) {
+    const matchIndex = merged.findIndex((candidate) => sensesMatch(candidate, incomingSense));
+    if (matchIndex >= 0) {
+      const updated = mergeLocalizedSense(merged[matchIndex], incomingSense);
+      if (updated.changed) {
+        merged[matchIndex] = updated.value;
+        changed = true;
+      }
+      indexMap.push(matchIndex);
+    } else {
+      const appendedIndex = merged.length;
+      merged.push(typeof incomingSense === "string" ? incomingSense : { ...incomingSense });
+      indexMap.push(appendedIndex);
+      changed = true;
+    }
+  }
+
+  return { senses: merged, indexMap, changed };
+}
+
+export function mergeFormOverrides(
+  existing: FormOverride[] | undefined,
+  incoming: FormOverride[] | undefined,
+): { forms: FormOverride[] | undefined; changed: boolean } {
+  if (!incoming || incoming.length === 0) {
+    return { forms: existing && existing.length > 0 ? existing : undefined, changed: false };
+  }
+  if (!existing || existing.length === 0) {
+    return { forms: incoming.map((item) => ({ ...item })), changed: true };
+  }
+  const merged = existing.map((item) => ({ ...item }));
+  const seen = new Set<FormId>(merged.map((item) => item.id));
+  let changed = false;
+  for (const item of incoming) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push({ ...item });
+      changed = true;
+    }
+  }
+  return { forms: merged, changed };
+}
+
+export function remapTokensSenseIndex(
+  tokens: TextToken[] | undefined,
+  refSenseMaps: Map<string, number[]>,
+): TextToken[] | undefined {
+  if (!tokens || tokens.length === 0 || refSenseMaps.size === 0) return tokens;
+  return tokens.map((token) => {
+    if (!token.ref) return token;
+    const senseMap = refSenseMaps.get(token.ref);
+    if (!senseMap) return token;
+    const prevIndex = token.senseIndex ?? 0;
+    const mappedIndex = senseMap[prevIndex];
+    if (mappedIndex === undefined || mappedIndex === prevIndex) return token;
+    return { ...token, senseIndex: mappedIndex };
+  });
+}
+
+function normalizeSenseComparable(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function sensesMatch(a: LocalizedText, b: LocalizedText): boolean {
+  if (typeof a === "string" && typeof b === "string") {
+    return normalizeSenseComparable(a) === normalizeSenseComparable(b);
+  }
+  if (typeof a === "string" && typeof b === "object") {
+    const target = normalizeSenseComparable(a);
+    return Object.values(b).some((value) => typeof value === "string" && normalizeSenseComparable(value) === target);
+  }
+  if (typeof a === "object" && typeof b === "string") {
+    const target = normalizeSenseComparable(b);
+    return Object.values(a).some((value) => typeof value === "string" && normalizeSenseComparable(value) === target);
+  }
+  const mapA = a as Record<string, string | undefined>;
+  const mapB = b as Record<string, string | undefined>;
+  for (const [locale, valueA] of Object.entries(mapA)) {
+    const valueB = mapB[locale];
+    if (
+      typeof valueA === "string" &&
+      typeof valueB === "string" &&
+      valueA.trim() !== "" &&
+      normalizeSenseComparable(valueA) === normalizeSenseComparable(valueB)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function mergeLocalizedSense(
+  base: LocalizedText,
+  addition: LocalizedText,
+): { value: LocalizedText; changed: boolean } {
+  if (typeof addition === "string") {
+    return { value: base, changed: false };
+  }
+  if (typeof base === "string") {
+    return { value: { ...addition }, changed: true };
+  }
+  const merged: Record<string, string> = { ...(base as Record<string, string>) };
+  let changed = false;
+  for (const [locale, text] of Object.entries(addition as Record<string, string | undefined>)) {
+    if (typeof text === "string" && text.trim() !== "" && !merged[locale]) {
+      merged[locale] = text;
+      changed = true;
+    }
+  }
+  return { value: merged as LocalizedText, changed };
 }
 
 export function buildConjugations(entry: GlossaryEntry): ConjugationTag[] {
@@ -343,6 +488,8 @@ export function normalizeGlossary(
   const raw = value as Record<string, unknown>;
   const entries = Object.entries(raw);
   const result: GlossaryMap = {};
+  const seenLexemes = new Map<string, string>();
+  const seenVocabIds = new Map<string, string>();
   let failed = false;
 
   for (const [id, item] of entries) {
@@ -443,9 +590,64 @@ export function normalizeGlossary(
       }
     }
 
+    let vocabId: string | undefined;
+    if (row.vocabId != null) {
+      if (typeof row.vocabId !== "string" || !VOCAB_UUID.test(row.vocabId.trim())) {
+        errors.push({ path: `${entryPath}.vocabId`, message: "vocabId must be a valid uuid" });
+        entryFailed = true;
+      } else {
+        vocabId = row.vocabId.trim().toLowerCase();
+      }
+    }
+
+    let homonymId: number | undefined;
+    if (row.homonymId != null) {
+      if (typeof row.homonymId !== "number" || !Number.isInteger(row.homonymId) || row.homonymId < 0 || row.homonymId > 99) {
+        errors.push({ path: `${entryPath}.homonymId`, message: "homonymId must be an integer between 0 and 99" });
+        entryFailed = true;
+      } else if (row.homonymId > 0) {
+        homonymId = row.homonymId;
+      }
+    }
+
+    let externalRef: string | undefined;
+    if (row.externalRef != null) {
+      if (typeof row.externalRef !== "string" || row.externalRef.trim() === "" || row.externalRef.trim().length > 120) {
+        errors.push({ path: `${entryPath}.externalRef`, message: "externalRef must be a non-empty string up to 120 chars" });
+        entryFailed = true;
+      } else {
+        externalRef = row.externalRef.trim();
+      }
+    }
+
     if (entryFailed || !isPosCode(row.pos)) {
       failed = true;
       continue;
+    }
+
+    const lexemeSignature = `${lemma}\0${reading ?? ""}\0${row.pos}\0${homonymId ?? 0}`;
+    const duplicateKey = seenLexemes.get(lexemeSignature);
+    if (duplicateKey) {
+      errors.push({
+        path: entryPath,
+        message: `duplicate glossary entry for "${lemma}" (${reading ?? lemma}, ${row.pos}) already defined at "${duplicateKey}"; merge senses into one entry or set homonymId for distinct homonyms`,
+      });
+      failed = true;
+      continue;
+    }
+    seenLexemes.set(lexemeSignature, id);
+
+    if (vocabId) {
+      const duplicateVocabKey = seenVocabIds.get(vocabId);
+      if (duplicateVocabKey) {
+        errors.push({
+          path: `${entryPath}.vocabId`,
+          message: `duplicate vocabId "${vocabId}" already referenced by glossary entry "${duplicateVocabKey}"`,
+        });
+        failed = true;
+        continue;
+      }
+      seenVocabIds.set(vocabId, id);
     }
 
     result[id] = {
@@ -455,6 +657,9 @@ export function normalizeGlossary(
       senses,
       ...(forms !== undefined ? { forms } : {}),
       ...(key !== undefined ? { key } : {}),
+      ...(vocabId !== undefined ? { vocabId } : {}),
+      ...(homonymId !== undefined ? { homonymId } : {}),
+      ...(externalRef !== undefined ? { externalRef } : {}),
     };
   }
 

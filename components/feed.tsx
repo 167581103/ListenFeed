@@ -5,7 +5,14 @@ import { preferredAudioTrack } from "@/lib/audio-preload";
 import type { FeedPool } from "@/lib/feed-source";
 import { mediaUrl } from "@/lib/media";
 import { loadPool, poolKey, savePool } from "@/lib/pool-selection";
-import { swipeTarget, type ShellPanel, type SwipeAxis } from "@/lib/shell-swipe";
+import {
+  hasActiveTextSelection,
+  shouldIgnoreSwipeGesture,
+  shouldLockVerticalScroll,
+  swipeTarget,
+  type ShellPanel,
+  type SwipeAxis,
+} from "@/lib/shell-swipe";
 import { useFeed } from "@/lib/use-feed";
 import { useFeedAudio } from "@/lib/use-feed-audio";
 import { AccountSheet } from "./account-sheet";
@@ -24,9 +31,26 @@ type ListeningApi = {
 export function Feed() {
   const [pool, setPool] = useState<FeedPool>(() => loadPool());
   const [panel, setPanel] = useState<ShellPanel>("main");
+  const [textSelected, setTextSelected] = useState(false);
+  const [wordLookupOpen, setWordLookupOpen] = useState(false);
   const gestureRef = useRef<{ x: number; y: number; axis: SwipeAxis; id: number } | null>(null);
   const listeningApi = useRef<ListeningApi | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+
+  const cancelGesture = useCallback(() => {
+    gestureRef.current = null;
+    scrollerRef.current?.classList.remove("gesture-lock");
+  }, []);
+
+  useEffect(() => {
+    const syncSelection = () => {
+      const selected = hasActiveTextSelection();
+      setTextSelected(selected);
+      if (selected) cancelGesture();
+    };
+    document.addEventListener("selectionchange", syncSelection);
+    return () => document.removeEventListener("selectionchange", syncSelection);
+  }, [cancelGesture]);
 
   const onListeningApi = useCallback((api: ListeningApi | null) => {
     listeningApi.current = api;
@@ -41,16 +65,26 @@ export function Feed() {
     savePool(next);
     setPool(next);
     setPanel("main");
+    setWordLookupOpen(false);
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    if (shouldIgnoreSwipeGesture(textSelected || hasActiveTextSelection(), wordLookupOpen)) {
+      cancelGesture();
+      return;
+    }
     gestureRef.current = { x: event.clientX, y: event.clientY, axis: "none", id: event.pointerId };
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current;
-    if (!gesture || gesture.id !== event.pointerId || gesture.axis !== "none") return;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    if (shouldIgnoreSwipeGesture(textSelected || hasActiveTextSelection(), wordLookupOpen)) {
+      cancelGesture();
+      return;
+    }
+    if (gesture.axis !== "none") return;
     const dx = event.clientX - gesture.x;
     const dy = event.clientY - gesture.y;
     if (Math.hypot(dx, dy) < AXIS_PX) return;
@@ -60,9 +94,9 @@ export function Feed() {
 
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current;
-    gestureRef.current = null;
-    scrollerRef.current?.classList.remove("gesture-lock");
+    cancelGesture();
     if (event.type === "pointercancel" || !gesture || gesture.id !== event.pointerId) return;
+    if (shouldIgnoreSwipeGesture(textSelected || hasActiveTextSelection(), wordLookupOpen)) return;
     const dx = event.clientX - gesture.x;
     const target = swipeTarget(dx, gesture.axis, panel);
     if (target === "account") setPanel("account");
@@ -92,10 +126,13 @@ export function Feed() {
         key={poolKey(pool)}
         pool={pool}
         panel={panel}
+        textSelected={textSelected}
+        wordLookupOpen={wordLookupOpen}
         setPanel={setPanel}
         scrollerRef={scrollerRef}
         onListeningApi={onListeningApi}
         onOpenListening={openListening}
+        onWordLookupOpenChange={setWordLookupOpen}
       />
     </div>
   );
@@ -104,17 +141,23 @@ export function Feed() {
 function FeedScroller({
   pool,
   panel,
+  textSelected,
+  wordLookupOpen,
   setPanel,
   scrollerRef,
   onListeningApi,
   onOpenListening,
+  onWordLookupOpenChange,
 }: {
   pool: FeedPool;
   panel: ShellPanel;
+  textSelected: boolean;
+  wordLookupOpen: boolean;
   setPanel: (panel: ShellPanel) => void;
   scrollerRef: RefObject<HTMLDivElement | null>;
   onListeningApi: (api: ListeningApi | null) => void;
   onOpenListening: () => void;
+  onWordLookupOpenChange: (open: boolean) => void;
 }) {
   const { t, formatError } = useI18n();
   const { entries, activeKey, ready, error, registerActive } = useFeed(pool);
@@ -191,7 +234,7 @@ function FeedScroller({
     );
   }
 
-  const locked = panel !== "main";
+  const locked = shouldLockVerticalScroll(panel, textSelected, wordLookupOpen);
 
   return (
     <>
@@ -208,6 +251,7 @@ function FeedScroller({
               onCloseListening={() => setPanel("main")}
               onOpenListening={onOpenListening}
               onListeningApi={onListeningApi}
+              onWordLookupOpenChange={onWordLookupOpenChange}
             />
           </div>
         ))}

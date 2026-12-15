@@ -11,10 +11,12 @@ import type { TranscriptLine } from "./feed-types";
 import {
   FORM_IDS,
   POS_CODES,
+  isPosCode,
   normalizeGlossary,
   normalizeTokens,
   validateTokenGlossaryRefs,
   type GlossaryMap,
+  type PosCode,
   type TextToken,
 } from "./word-lookup";
 
@@ -82,6 +84,12 @@ export type ParsedTool =
       createMissingTags: boolean;
     }
   | { name: "get_card"; externalId: string; visibility: Visibility }
+  | {
+      name: "lookup_vocab";
+      language: string;
+      visibility?: Visibility;
+      candidates: { text: string; reading?: string; pos?: PosCode }[];
+    }
   | { name: "publish_pool"; visibility: Visibility; tags?: string[] }
   | { name: "archive_card"; externalId: string; visibility: Visibility; autoPublish: boolean };
 
@@ -112,6 +120,8 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
       return parseUpsert(args);
     case "get_card":
       return parseGetCard(args);
+    case "lookup_vocab":
+      return parseLookupVocab(args);
     case "publish_pool":
       return parsePublish(args);
     case "archive_card":
@@ -227,7 +237,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "upsert_card",
       description:
-        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en).",
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering.",
       inputSchema: {
         type: "object",
         required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
@@ -290,6 +300,9 @@ export function toolCatalog(): unknown[] {
                   },
                 },
                 key: { type: "string" },
+                vocabId: { type: "string" },
+                homonymId: { type: "integer", minimum: 0, maximum: 99 },
+                externalRef: { type: "string", maxLength: 120 },
               },
             },
           },
@@ -310,6 +323,33 @@ export function toolCatalog(): unknown[] {
         properties: {
           externalId: { type: "string" },
           visibility: { type: "string", enum: ["public", "private"] },
+        },
+      },
+    },
+    {
+      name: "lookup_vocab",
+      description:
+        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering.",
+      inputSchema: {
+        type: "object",
+        required: ["language", "candidates"],
+        properties: {
+          language: { type: "string", description: "ISO language code such as ja or en." },
+          visibility: { type: "string", enum: ["public", "private"] },
+          candidates: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: "object",
+              required: ["text"],
+              properties: {
+                text: { type: "string", minLength: 1, maxLength: 80 },
+                reading: { type: "string", minLength: 1, maxLength: 80 },
+                pos: { type: "string", enum: [...POS_CODES] },
+              },
+            },
+          },
         },
       },
     },
@@ -607,6 +647,58 @@ function parseGetCard(args: Record<string, unknown>): { ok: true; tool: ParsedTo
       name: "get_card",
       externalId: args.externalId,
       visibility,
+    },
+  };
+}
+
+const LANGUAGE_CODE = /^[a-z]{2,8}(?:-[a-z0-9]{2,8})?$/i;
+const VOCAB_CANDIDATE_MAX = 100;
+const VOCAB_TEXT_MAX = 80;
+
+function parseLookupVocab(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  if (typeof args.language !== "string" || !LANGUAGE_CODE.test(args.language.trim())) {
+    return fail("INVALID_INPUT", "language must be a valid language code such as ja or en");
+  }
+  const visibility = optionalVisibility(args.visibility);
+  if (!visibility.ok) return fail("INVALID_INPUT", "visibility must be public or private");
+  if (!Array.isArray(args.candidates) || args.candidates.length === 0 || args.candidates.length > VOCAB_CANDIDATE_MAX) {
+    return fail("INVALID_INPUT", `candidates must be an array of 1–${VOCAB_CANDIDATE_MAX} items`);
+  }
+  const candidates: { text: string; reading?: string; pos?: PosCode }[] = [];
+  for (const [index, raw] of args.candidates.entries()) {
+    const row = asObject(raw);
+    if (!row) return fail("INVALID_INPUT", `candidates.${index} must be an object`);
+    const text = typeof row.text === "string" ? row.text.trim() : "";
+    if (text === "" || text.length > VOCAB_TEXT_MAX) {
+      return fail("INVALID_INPUT", `candidates.${index}.text must be 1–${VOCAB_TEXT_MAX} characters`);
+    }
+    let reading: string | undefined;
+    if (row.reading != null) {
+      if (typeof row.reading !== "string" || row.reading.trim() === "" || row.reading.trim().length > VOCAB_TEXT_MAX) {
+        return fail("INVALID_INPUT", `candidates.${index}.reading must be 1–${VOCAB_TEXT_MAX} characters`);
+      }
+      reading = row.reading.trim();
+    }
+    let pos: PosCode | undefined;
+    if (row.pos != null) {
+      if (!isPosCode(row.pos)) {
+        return fail("INVALID_INPUT", `candidates.${index}.pos must be one of ${POS_CODES.join(", ")}`);
+      }
+      pos = row.pos;
+    }
+    candidates.push({
+      text,
+      ...(reading !== undefined ? { reading } : {}),
+      ...(pos !== undefined ? { pos } : {}),
+    });
+  }
+  return {
+    ok: true,
+    tool: {
+      name: "lookup_vocab",
+      language: args.language.trim().toLowerCase(),
+      visibility: visibility.value,
+      candidates,
     },
   };
 }

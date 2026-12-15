@@ -23,6 +23,7 @@ export function FeedSurface({
   onCloseListening,
   onOpenListening,
   onListeningApi,
+  onWordLookupOpenChange,
 }: {
   item: PublishedItem;
   isActive: boolean;
@@ -32,6 +33,7 @@ export function FeedSurface({
   onCloseListening: () => void;
   onOpenListening: () => void;
   onListeningApi: (api: { enter: () => void; leave: () => void } | null) => void;
+  onWordLookupOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useI18n();
   const card = useMemo(() => toCardInstance(item), [item]);
@@ -191,6 +193,13 @@ export function FeedSurface({
     isActive && selectedWord && expectedWordScope !== "" && selectedWord.tokenKey.startsWith(expectedWordScope)
       ? selectedWord
       : null;
+  const wordLookupOpen = activeSelectedWord !== null;
+
+  useEffect(() => {
+    if (!isActive || !onWordLookupOpenChange) return;
+    onWordLookupOpenChange(wordLookupOpen);
+    return () => onWordLookupOpenChange(false);
+  }, [isActive, onWordLookupOpenChange, wordLookupOpen]);
 
   return (
     <article className="surface">
