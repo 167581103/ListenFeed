@@ -63,6 +63,8 @@ export const ja: MessageCatalog = {
   "wordLookup.sensesLabel": "意味",
   "wordLookup.externalDict": "{dict} で調べる",
   "wordLookup.occurrencesToggle": "他の出現 ({count})",
+  "wordLookup.senseExamplesCount": "{count} 例",
+  "wordLookup.showAllExamples": "全 {count} 例を表示",
   "wordLookup.playExample": "例文を再生",
   "wordLookup.stopExample": "再生を停止",
   "wordLookup.sameCard": "同じカード",

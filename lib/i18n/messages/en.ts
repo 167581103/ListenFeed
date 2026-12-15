@@ -63,6 +63,8 @@ export const en: MessageCatalog = {
   "wordLookup.sensesLabel": "Senses",
   "wordLookup.externalDict": "Look up on {dict}",
   "wordLookup.occurrencesToggle": "Other occurrences ({count})",
+  "wordLookup.senseExamplesCount": "{count} ex.",
+  "wordLookup.showAllExamples": "Show all {count}",
   "wordLookup.playExample": "Play example",
   "wordLookup.stopExample": "Stop example",
   "wordLookup.sameCard": "This card",
