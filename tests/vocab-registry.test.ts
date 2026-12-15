@@ -40,6 +40,7 @@ function createMemoryVocabDb() {
   const entries: StoredEntry[] = [];
   const aliases: StoredAlias[] = [];
   let seq = 1;
+  let queryCount = 0;
 
   const nextId = () => `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
 
@@ -54,6 +55,7 @@ function createMemoryVocabDb() {
 
   const db: VocabDb = {
     async query(text, params = []) {
+      queryCount += 1;
       const sql = text.replace(/\s+/g, " ").trim();
 
       // lookupVocabEntries: direct match on vocab_entries
@@ -71,7 +73,7 @@ function createMemoryVocabDb() {
       }
 
       // lookupVocabEntries: alias match
-      if (sql.startsWith("SELECT a.alias_text, v.id")) {
+      if (sql.startsWith("SELECT a.alias_text, v.id") && sql.includes("WHERE a.language = $1")) {
         const language = String(params[0]);
         const texts = new Set(params[1] as string[]);
         const hasPrivate = params.length >= 3;
@@ -86,114 +88,124 @@ function createMemoryVocabDb() {
         return out;
       }
 
-      // findVocabById
-      if (sql.includes("WHERE id = $1::uuid")) {
-        const id = String(params[0]);
+      // findVocabByIds (batched)
+      if (sql.includes("WHERE id = ANY($1::uuid[])")) {
+        const idSet = new Set(params[0] as string[]);
         const owner = (params[1] as string | null) ?? null;
         return entries.filter(
           (row) =>
-            row.id === id &&
+            idSet.has(row.id) &&
             ((row.visibility === "public" && row.owner_id === null) ||
               (row.visibility === "private" && row.owner_id === owner)),
         );
       }
 
-      // findVocabByNaturalKey
-      if (sql.includes("AND lemma = $4 AND reading = $5 AND pos = $6 AND homonym_id = $7")) {
-        const [vis, owner, lang, lemma, reading, pos, homonymId] = params;
+      // findVocabByLemmas (batched)
+      if (sql.includes("AND lemma = ANY($4::text[])")) {
+        const [vis, owner, lang, lemmas] = params;
+        const lemmaSet = new Set(lemmas as string[]);
         return entries.filter(
           (row) =>
             row.visibility === vis &&
             row.owner_id === (owner ?? null) &&
             row.language === lang &&
-            row.lemma === lemma &&
-            row.reading === reading &&
-            row.pos === pos &&
-            row.homonym_id === homonymId,
+            lemmaSet.has(row.lemma),
         );
       }
 
-      // findUniqueAliasMatch
-      if (sql.includes("FROM vocab_aliases a JOIN vocab_entries v") && sql.includes("AND a.alias_text = $4")) {
-        const [vis, owner, lang, aliasText, pos, reading] = params;
+      // findAliasMatchesBatch (batched)
+      if (sql.includes("FROM vocab_aliases a JOIN vocab_entries v") && sql.includes("AND a.alias_text = ANY($4::text[])")) {
+        const [vis, owner, lang, aliasTexts] = params;
+        const textSet = new Set(aliasTexts as string[]);
         const out: Record<string, unknown>[] = [];
         for (const alias of aliases) {
           if (
             alias.visibility !== vis ||
             alias.owner_id !== (owner ?? null) ||
             alias.language !== lang ||
-            alias.alias_text !== aliasText
+            !textSet.has(alias.alias_text)
           ) {
             continue;
           }
           const entry = entries.find((item) => item.id === alias.vocab_id);
-          if (!entry || entry.pos !== pos) continue;
-          if (reading !== "" && entry.reading !== "" && entry.reading !== reading) continue;
-          out.push({ ...entry });
+          if (!entry) continue;
+          out.push({ ...entry, alias_text: alias.alias_text });
         }
-        return out.slice(0, 2);
+        return out;
       }
 
-      // insertVocabRow
+      // insertVocabRowsBatch (multi-row)
       if (sql.startsWith("INSERT INTO vocab_entries")) {
-        const [vis, owner, lang, lemma, reading, pos, homonymId, canonicalKey, sensesJson, formsJson, externalRef] =
-          params;
-        const existing = entries.find(
-          (row) =>
-            row.visibility === vis &&
-            row.owner_id === (owner ?? null) &&
-            row.language === lang &&
-            row.lemma === lemma &&
-            row.reading === reading &&
-            row.pos === pos &&
-            row.homonym_id === homonymId,
-        );
-        if (existing) {
-          return [{ ...existing, existed_before: true }];
+        const stride = 11;
+        const returned: Record<string, unknown>[] = [];
+        for (let i = 0; i < params.length; i += stride) {
+          const [vis, owner, lang, lemma, reading, pos, homonymId, canonicalKey, sensesJson, formsJson, externalRef] =
+            params.slice(i, i + stride);
+          const existing = entries.find(
+            (row) =>
+              row.visibility === vis &&
+              row.owner_id === (owner ?? null) &&
+              row.language === lang &&
+              row.lemma === lemma &&
+              row.reading === reading &&
+              row.pos === pos &&
+              row.homonym_id === homonymId,
+          );
+          if (existing) {
+            returned.push({ ...existing, existed_before: true });
+            continue;
+          }
+          const created: StoredEntry = {
+            id: nextId(),
+            visibility: vis as "public" | "private",
+            owner_id: (owner as string | null) ?? null,
+            language: String(lang),
+            lemma: String(lemma),
+            reading: String(reading),
+            pos: String(pos),
+            homonym_id: Number(homonymId),
+            canonical_key: String(canonicalKey),
+            senses: JSON.parse(String(sensesJson)),
+            forms: formsJson ? JSON.parse(String(formsJson)) : null,
+            external_ref: (externalRef as string | null) ?? null,
+          };
+          entries.push(created);
+          returned.push({ ...created, existed_before: false });
         }
-        const created: StoredEntry = {
-          id: nextId(),
-          visibility: vis as "public" | "private",
-          owner_id: (owner as string | null) ?? null,
-          language: String(lang),
-          lemma: String(lemma),
-          reading: String(reading),
-          pos: String(pos),
-          homonym_id: Number(homonymId),
-          canonical_key: String(canonicalKey),
-          senses: JSON.parse(String(sensesJson)),
-          forms: formsJson ? JSON.parse(String(formsJson)) : null,
-          external_ref: (externalRef as string | null) ?? null,
-        };
-        entries.push(created);
-        return [{ ...created, existed_before: false }];
+        return returned;
       }
 
-      // update vocab_entries
-      if (sql.startsWith("UPDATE vocab_entries")) {
-        const [id, sensesJson, formsJson, externalRef] = params;
-        const row = entries.find((item) => item.id === id);
-        if (row) {
-          row.senses = JSON.parse(String(sensesJson));
-          row.forms = formsJson ? JSON.parse(String(formsJson)) : null;
-          row.external_ref = (externalRef as string | null) ?? null;
+      // updateVocabRowsBatch (multi-row)
+      if (sql.startsWith("UPDATE vocab_entries AS v")) {
+        const stride = 4;
+        for (let i = 0; i < params.length; i += stride) {
+          const [id, sensesJson, formsJson, externalRef] = params.slice(i, i + stride);
+          const row = entries.find((item) => item.id === id);
+          if (row) {
+            row.senses = JSON.parse(String(sensesJson));
+            row.forms = formsJson ? JSON.parse(String(formsJson)) : null;
+            row.external_ref = (externalRef as string | null) ?? null;
+          }
         }
         return [];
       }
 
-      // insert vocab_aliases
+      // insertVocabAliasesBatch (multi-row)
       if (sql.startsWith("INSERT INTO vocab_aliases")) {
-        const [vocabId, vis, owner, lang, aliasText, aliasKind] = params;
-        const dup = aliases.some((item) => item.vocab_id === vocabId && item.alias_text === aliasText);
-        if (!dup) {
-          aliases.push({
-            vocab_id: String(vocabId),
-            visibility: vis as "public" | "private",
-            owner_id: (owner as string | null) ?? null,
-            language: String(lang),
-            alias_text: String(aliasText),
-            alias_kind: String(aliasKind),
-          });
+        const stride = 6;
+        for (let i = 0; i < params.length; i += stride) {
+          const [vocabId, vis, owner, lang, aliasText, aliasKind] = params.slice(i, i + stride);
+          const dup = aliases.some((item) => item.vocab_id === vocabId && item.alias_text === aliasText);
+          if (!dup) {
+            aliases.push({
+              vocab_id: String(vocabId),
+              visibility: vis as "public" | "private",
+              owner_id: (owner as string | null) ?? null,
+              language: String(lang),
+              alias_text: String(aliasText),
+              alias_kind: String(aliasKind),
+            });
+          }
         }
         return [];
       }
@@ -202,7 +214,15 @@ function createMemoryVocabDb() {
     },
   };
 
-  return { db, entries, aliases };
+  return {
+    db,
+    entries,
+    aliases,
+    getQueryCount: () => queryCount,
+    resetQueryCount: () => {
+      queryCount = 0;
+    },
+  };
 }
 
 test("mergeVocabSenses preserves existing indices, enriches missing locales, and appends new senses", () => {
@@ -494,4 +514,58 @@ test("private card referencing public vocabId reuses without mutating public, an
       }),
     (err: unknown) => err instanceof VocabSyncError && err.code === "INVALID_VOCAB_ID",
   );
+});
+
+test("syncGlossaryToRegistry batches an 82-entry glossary into O(1) SQL queries", async () => {
+  const { db, entries, getQueryCount, resetQueryCount } = createMemoryVocabDb();
+
+  const glossary: Record<string, {
+    lemma: string;
+    reading: string;
+    pos: "noun";
+    senses: { en: string; "zh-CN": string }[];
+  }> = {};
+  for (let i = 0; i < 82; i += 1) {
+    glossary[`w${i}`] = {
+      lemma: `語${i}`,
+      reading: `ご${i}`,
+      pos: "noun",
+      senses: [{ en: `word ${i}`, "zh-CN": `词${i}` }],
+    };
+  }
+
+  // First sync: 82 new entries
+  resetQueryCount();
+  const first = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary,
+    transcript: [],
+    data: {},
+  });
+  assert.equal(first.stats.created, 82);
+  assert.equal(entries.length, 82);
+  assert.ok(getQueryCount() <= 6, `expected <= 6 queries for 82 inserts, got ${getQueryCount()}`);
+
+  // Second sync: 82 existing entries with new sense added to every entry
+  const enriched: typeof glossary = {};
+  for (let i = 0; i < 82; i += 1) {
+    enriched[`w${i}`] = {
+      ...glossary[`w${i}`],
+      senses: [...glossary[`w${i}`].senses, { en: `alt ${i}`, "zh-CN": `义项${i}` }],
+    };
+  }
+  resetQueryCount();
+  const second = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: enriched,
+    transcript: [],
+    data: {},
+  });
+  assert.equal(second.stats.matched, 82);
+  assert.equal(second.stats.created, 0);
+  assert.ok(getQueryCount() <= 6, `expected <= 6 queries for 82 updates, got ${getQueryCount()}`);
 });
