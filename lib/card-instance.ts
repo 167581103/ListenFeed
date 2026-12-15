@@ -1,6 +1,7 @@
 import type { PublishedItem, TranscriptLine } from "./feed-types";
 import { DEFAULT_LOCALE, resolveLocalizedText } from "./i18n";
 import { isTemplateId, type PresentationKind } from "./template-schemas";
+import type { GlossaryMap } from "./word-lookup";
 
 /**
  * What one feed slide hands to a card template.
@@ -17,6 +18,8 @@ export type CardInstance = {
   audio: { mp3: string; webm?: string };
   transcript: TranscriptLine[];
   data: Record<string, unknown>;
+  glossary?: GlossaryMap;
+  language?: string;
 };
 
 export function toCardInstance(item: PublishedItem): CardInstance {
@@ -26,6 +29,8 @@ export function toCardInstance(item: PublishedItem): CardInstance {
     durationMs: item.durationMs,
     audio: item.audio,
     transcript: item.transcript,
+    ...(item.glossary ? { glossary: item.glossary } : {}),
+    ...(item.features?.language ? { language: item.features.language } : {}),
   };
   if (item.data && item.templateId && isTemplateId(item.templateId) && item.templateVersion != null) {
     return {

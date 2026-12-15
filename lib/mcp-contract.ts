@@ -8,6 +8,15 @@ import {
 } from "./i18n";
 import { validateLevel, validateTemplateData, type FieldError, type TemplateId } from "./template-schemas";
 import type { TranscriptLine } from "./feed-types";
+import {
+  FORM_IDS,
+  POS_CODES,
+  normalizeGlossary,
+  normalizeTokens,
+  validateTokenGlossaryRefs,
+  type GlossaryMap,
+  type TextToken,
+} from "./word-lookup";
 
 export const AUDIO_BYTE_LIMIT = 25 * 1024 * 1024;
 export const JSON_BYTE_LIMIT = 256 * 1024;
@@ -66,11 +75,13 @@ export type ParsedTool =
       audioAssetId: string;
       data: Record<string, unknown>;
       transcript: TranscriptLine[];
+      glossary?: GlossaryMap;
       features: { language?: string; level?: string; proficiency?: string };
       source?: { kind: string; agent?: string; url?: string };
       autoPublish: boolean;
       createMissingTags: boolean;
     }
+  | { name: "get_card"; externalId: string; visibility: Visibility }
   | { name: "publish_pool"; visibility: Visibility; tags?: string[] }
   | { name: "archive_card"; externalId: string; visibility: Visibility; autoPublish: boolean };
 
@@ -99,6 +110,8 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
       return parseAudioUpload(args);
     case "upsert_card":
       return parseUpsert(args);
+    case "get_card":
+      return parseGetCard(args);
     case "publish_pool":
       return parsePublish(args);
     case "archive_card":
@@ -236,8 +249,47 @@ export function toolCatalog(): unknown[] {
                 line: { type: "string" },
                 translation: localizedTextSchema(),
                 terms: localizedTermsSchema,
+                tokens: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["text"],
+                    properties: {
+                      text: { type: "string" },
+                      ref: { type: "string" },
+                      clickable: { type: "boolean" },
+                      formId: { type: "string", enum: [...FORM_IDS] },
+                      senseIndex: { type: "integer", minimum: 0 },
+                    },
+                  },
+                },
                 startMs: { type: "integer" },
                 endMs: { type: "integer" },
+              },
+            },
+          },
+          glossary: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              required: ["lemma", "pos", "senses"],
+              properties: {
+                lemma: { type: "string" },
+                reading: { type: "string" },
+                pos: { type: "string", enum: [...POS_CODES] },
+                senses: { type: "array", minItems: 1, items: localizedTextSchema() },
+                forms: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    required: ["id", "surface"],
+                    properties: {
+                      id: { type: "string", enum: [...FORM_IDS] },
+                      surface: { type: "string" },
+                    },
+                  },
+                },
+                key: { type: "string" },
               },
             },
           },
@@ -245,6 +297,19 @@ export function toolCatalog(): unknown[] {
           source: { type: "object" },
           autoPublish: { type: "boolean" },
           createMissingTags: { type: "boolean" },
+        },
+      },
+    },
+    {
+      name: "get_card",
+      description:
+        "Read back a card's current payload (audioAssetId, tags, data, transcript, tokens, glossary) so an agent can tweak word segmentation or card fields and re-submit via upsert_card.",
+      inputSchema: {
+        type: "object",
+        required: ["externalId", "visibility"],
+        properties: {
+          externalId: { type: "string" },
+          visibility: { type: "string", enum: ["public", "private"] },
         },
       },
     },
@@ -459,12 +524,39 @@ function parseUpsert(args: Record<string, unknown>): { ok: true; tool: ParsedToo
   }
   const schema = validateTemplateData(args.templateId, args.templateVersion, args.data);
   if (!schema.ok) return fail("INVALID_TEMPLATE_DATA", "card data does not match the template", false, schema.errors);
-  const jsonSize = new TextEncoder().encode(JSON.stringify({ data: args.data, transcript: args.transcript ?? [] })).byteLength;
+  const jsonSize = new TextEncoder().encode(
+    JSON.stringify({ data: args.data, transcript: args.transcript ?? [], glossary: args.glossary ?? null }),
+  ).byteLength;
   if (jsonSize > JSON_BYTE_LIMIT) return fail("PAYLOAD_TOO_LARGE", "card JSON exceeds 256 KB");
   const tags = parseTags(args.tags);
   if (!tags.ok) return tags;
+  const glossaryIssues: LocalizedIssue[] = [];
+  const glossary = normalizeGlossary(args.glossary, "glossary", glossaryIssues);
+  if (glossary === null || glossaryIssues.length > 0) {
+    return fail(
+      "INVALID_TEMPLATE_DATA",
+      glossaryIssues[0]?.message ?? "invalid glossary",
+      false,
+      glossaryIssues,
+    );
+  }
   const transcript = parseTranscript(args.transcript);
   if (!transcript.ok) return transcript;
+  const refIssues: LocalizedIssue[] = [];
+  for (const [index, line] of transcript.lines.entries()) {
+    validateTokenGlossaryRefs(line.tokens, glossary, `transcript.${index}.tokens`, refIssues);
+  }
+  if (args.templateId === "composite") {
+    const presentation = asObject(schema.data.presentation);
+    const blocks = Array.isArray(presentation?.blocks) ? presentation.blocks : [];
+    for (const [index, block] of blocks.entries()) {
+      const tokens = asObject(block)?.tokens as TextToken[] | undefined;
+      validateTokenGlossaryRefs(tokens, glossary, `data.presentation.blocks.${index}.tokens`, refIssues);
+    }
+  }
+  if (refIssues.length > 0) {
+    return fail("INVALID_TEMPLATE_DATA", refIssues[0]?.message ?? "invalid token glossary references", false, refIssues);
+  }
   if (args.templateId === "composite") {
     const details = compositeEvidenceErrors(schema.data, transcript.lines.length);
     if (details.length > 0) return fail("INVALID_TEMPLATE_DATA", "card data does not match the template", false, details);
@@ -490,6 +582,7 @@ function parseUpsert(args: Record<string, unknown>): { ok: true; tool: ParsedToo
       audioAssetId: args.audioAssetId,
       data: schema.data,
       transcript: transcript.lines,
+      ...(glossary !== undefined ? { glossary } : {}),
       features: {
         language: typeof features.language === "string" ? features.language : undefined,
         level: typeof features.level === "string" ? features.level : undefined,
@@ -498,6 +591,22 @@ function parseUpsert(args: Record<string, unknown>): { ok: true; tool: ParsedToo
       source: source.source,
       autoPublish: args.autoPublish !== false,
       createMissingTags: args.createMissingTags === true,
+    },
+  };
+}
+
+function parseGetCard(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  const visibility = requiredVisibility(args.visibility);
+  if (!visibility) return fail("INVALID_INPUT", "visibility must be public or private");
+  if (typeof args.externalId !== "string" || !EXTERNAL_ID.test(args.externalId)) {
+    return fail("INVALID_INPUT", "externalId must be 1–120 letters, numbers, or . _ : -");
+  }
+  return {
+    ok: true,
+    tool: {
+      name: "get_card",
+      externalId: args.externalId,
+      visibility,
     },
   };
 }
@@ -584,6 +693,16 @@ function parseTranscript(
     if (!terms || termIssues.length > 0) {
       return fail("INVALID_INPUT", termIssues[0]?.message ?? `transcript line ${index} terms must be non-empty strings`, false, termIssues);
     }
+    const tokenIssues: LocalizedIssue[] = [];
+    const tokens = normalizeTokens(row.tokens, row.line, `transcript.${index}.tokens`, tokenIssues);
+    if (tokens === null || tokenIssues.length > 0) {
+      return fail(
+        "INVALID_TEMPLATE_DATA",
+        tokenIssues[0]?.message ?? `transcript line ${index} has invalid tokens`,
+        false,
+        tokenIssues,
+      );
+    }
     const hasStart = row.startMs != null;
     const hasEnd = row.endMs != null;
     if (hasStart !== hasEnd) return fail("INVALID_INPUT", `transcript line ${index} must provide both startMs and endMs`);
@@ -598,6 +717,7 @@ function parseTranscript(
       line: row.line,
       translation: translation ?? undefined,
       terms,
+      ...(tokens !== undefined ? { tokens } : {}),
       startMs: hasStart ? (row.startMs as number) : undefined,
       endMs: hasEnd ? (row.endMs as number) : undefined,
     });

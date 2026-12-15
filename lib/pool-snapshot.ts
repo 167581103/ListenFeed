@@ -149,6 +149,7 @@ export function snapshotItem(item: PublishableItem): PublishedItem {
     templateId: item.templateId,
     templateVersion: item.templateVersion,
     data: item.data,
+    ...(item.glossary ? { glossary: item.glossary } : {}),
     source: item.source,
   };
 }

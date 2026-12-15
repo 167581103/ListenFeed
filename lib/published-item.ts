@@ -7,6 +7,7 @@ import {
   type LocalizedText,
 } from "./i18n";
 import type { PublishableItem } from "./pool-snapshot";
+import type { GlossaryMap, TextToken } from "./word-lookup";
 
 export const FEED_ITEM_SELECT = `
 SELECT fi.external_id AS id,
@@ -34,6 +35,7 @@ SELECT fi.external_id AS id,
        fi.template_id,
        fi.template_version,
        fi.card_data,
+       fi.glossary,
        fi.source_kind,
        fi.source_meta,
        (SELECT json_agg(json_build_object('id', o.option_key, 'label', o.label) ORDER BY o.position)
@@ -45,6 +47,7 @@ SELECT fi.external_id AS id,
            'line', t.line,
            'translation', t.translation,
            'terms', t.terms,
+           'tokens', t.tokens,
            'i18n', t.i18n,
            'startMs', t.start_ms,
            'endMs', t.end_ms
@@ -110,6 +113,7 @@ export function toPublishableItem(row: Record<string, unknown>): PublishableItem
         }
       : undefined;
 
+  const glossary = glossaryOrUndefined(row.glossary);
   return {
     id: String(row.id),
     seq: Number(row.seq),
@@ -131,6 +135,7 @@ export function toPublishableItem(row: Record<string, unknown>): PublishableItem
     templateId,
     templateVersion: numberOrNull(row.template_version) ?? undefined,
     data: cardData ?? undefined,
+    ...(glossary ? { glossary } : {}),
     source,
     ownerId,
     tagSlugs: tagList(row.tag_slugs),
@@ -173,10 +178,17 @@ function normalizeTranscriptRows(raw: unknown): TranscriptLine[] {
       terms,
     };
     if (translation !== undefined) line.translation = translation;
+    if (Array.isArray(row.tokens) && row.tokens.length > 0) line.tokens = row.tokens as TextToken[];
     if (typeof row.startMs === "number") line.startMs = row.startMs;
     if (typeof row.endMs === "number") line.endMs = row.endMs;
     return [line];
   });
+}
+
+function glossaryOrUndefined(value: unknown): GlossaryMap | undefined {
+  const record = asRecord(value);
+  if (!record || Object.keys(record).length === 0) return undefined;
+  return record as GlossaryMap;
 }
 
 function optionsFrom(data: Record<string, unknown> | null, fallback: ListeningOption[]): ListeningOption[] {

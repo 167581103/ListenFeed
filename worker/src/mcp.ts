@@ -1,7 +1,7 @@
 import { templateCatalog } from "../../lib/template-schemas";
 import { parseToolCall, toolCatalog } from "../../lib/mcp-contract";
 import { actorFromRequest } from "./auth";
-import { archiveCard, createAudioUpload, createPool, deletePool, listPools, publishPool, updatePool, upsertCard } from "./cards";
+import { archiveCard, createAudioUpload, createPool, deletePool, getCard, listPools, publishPool, updatePool, upsertCard } from "./cards";
 import { createSql } from "./db";
 import { ApiError } from "./errors";
 import { json, readJson, withCors } from "./http";
@@ -85,6 +85,8 @@ async function dispatch(env: Env, sql: ReturnType<typeof createSql>, actor: Awai
       return createAudioUpload(env, sql, actor, tool);
     case "upsert_card":
       return upsertCard(env, sql, actor, tool);
+    case "get_card":
+      return getCard(sql, actor, tool.externalId, tool.visibility);
     case "publish_pool":
       return publishPool(env, sql, actor, tool.visibility, tool.tags);
     case "archive_card":

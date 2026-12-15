@@ -6,6 +6,7 @@ import {
   type LocalizedTerms,
   type LocalizedText,
 } from "./i18n";
+import { FORM_IDS, POS_CODES, normalizeTokens, type TextToken } from "./word-lookup";
 
 export const TEMPLATE_IDS = ["choice", "composite"] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
@@ -29,7 +30,13 @@ const PRESENTATION_KIND_SET = new Set<string>(PRESENTATION_KINDS);
 const TASK_KIND_SET = new Set<string>(TASK_KINDS);
 const REVEAL_MODE_SET = new Set<string>(REVEAL_MODES);
 
-type Block = { speaker?: LocalizedText; text: string; translation?: LocalizedText; terms: LocalizedTerms };
+type Block = {
+  speaker?: LocalizedText;
+  text: string;
+  translation?: LocalizedText;
+  terms: LocalizedTerms;
+  tokens?: TextToken[];
+};
 type ChoiceOption = { id: string; label: LocalizedText };
 type ClozeSegment =
   | { type: "text"; value: string }
@@ -89,6 +96,12 @@ export function templateCatalog(): unknown {
       defaultLocale: DEFAULT_LOCALE,
       fallbackOrder: ["activeLocale", DEFAULT_LOCALE, "firstAvailable"],
       rule: "Keep target-language audio text (transcript[].line, blocks[].text, cloze segments/choices) as plain strings. Provide learner-facing copy (pool label/description, composite@1 title/summary/notes/prompt/option labels/speaker/translation/terms, and transcript speaker/translation/terms) as locale maps keyed by en / zh-CN / ja (including en).",
+    },
+    wordLookup: {
+      description:
+        "Optional mechanical word-lookup annotations. Provide card-level `glossary` (one entry per lemma, dictionary-style `senses` without conversational commentary) and per-line `tokens` whose `text` concatenates exactly to `line` / `blocks[].text`. Conjugation strips are computed deterministically from `lemma` + `pos` with `token.formId` highlighted first; `token.senseIndex` promotes the context-matching sense to position 1.",
+      posCodes: [...POS_CODES],
+      formIds: [...FORM_IDS],
     },
     templates: [
       {
@@ -349,12 +362,19 @@ function normalizeBlock(value: unknown, path: string, errors: FieldError[]): Blo
   if (translation === null) failed = true;
   const terms = normalizeLocalizedTerms(row.terms, `${path}.terms`, errors);
   if (!terms) failed = true;
+  let tokens: TextToken[] | undefined;
+  if (row.tokens != null && typeof row.text === "string" && row.text !== "") {
+    const parsedTokens = normalizeTokens(row.tokens, row.text, `${path}.tokens`, errors);
+    if (parsedTokens === null) failed = true;
+    else tokens = parsedTokens;
+  }
   if (failed || typeof row.text !== "string" || row.text === "" || !terms) return null;
   return {
     ...(speaker !== undefined && speaker !== null ? { speaker } : {}),
     text: row.text,
     ...(translation !== undefined && translation !== null ? { translation } : {}),
     terms,
+    ...(tokens !== undefined ? { tokens } : {}),
   };
 }
 
