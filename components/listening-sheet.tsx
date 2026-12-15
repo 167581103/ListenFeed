@@ -1,9 +1,12 @@
 "use client";
 
 import { resolveLocalizedTerms, resolveLocalizedText, type LocalizedText } from "@/lib/i18n";
+import type { ListeningPracticeMode } from "@/lib/learning-store";
 import type { ListeningSegment } from "@/lib/listening-segments";
+import { isInteractivePointerTarget } from "@/lib/shell-swipe";
 import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
+import { ListeningPractice } from "./listening-practice";
 import { TokenizedSentence, type SelectedWord } from "./tokenized-sentence";
 
 function translationBarWidths(text: string): { first: number; second: number | null } {
@@ -16,7 +19,14 @@ export function ListeningSheet({
   index,
   total,
   segment,
+  allSegments,
   glossary,
+  language,
+  seed,
+  mode,
+  onModeChange,
+  isHard,
+  onToggleHard,
   activeWordKey,
   revealed,
   translationRevealed,
@@ -26,12 +36,20 @@ export function ListeningSheet({
   onPrev,
   onReplay,
   onPrimary,
+  onMissed,
   onRevealTranslation,
 }: {
   index: number;
   total: number;
   segment: ListeningSegment | null;
+  allSegments: ListeningSegment[];
   glossary?: GlossaryMap;
+  language?: string;
+  seed: string;
+  mode: ListeningPracticeMode;
+  onModeChange: (mode: ListeningPracticeMode) => void;
+  isHard: boolean;
+  onToggleHard: () => void;
   activeWordKey?: string | null;
   revealed: boolean;
   translationRevealed: boolean;
@@ -41,6 +59,7 @@ export function ListeningSheet({
   onPrev: () => void;
   onReplay: () => void;
   onPrimary: () => void;
+  onMissed?: () => void;
   onRevealTranslation: () => void;
 }) {
   const { locale, translationLocale, t } = useI18n();
@@ -59,7 +78,13 @@ export function ListeningSheet({
   const barWidths = translation ? translationBarWidths(translation) : null;
 
   return (
-    <section className="listening-sheet" aria-label={t("listening.sectionLabel")}>
+    <section
+      className="listening-sheet"
+      aria-label={t("listening.sectionLabel")}
+      onPointerDown={(event) => {
+        if (isInteractivePointerTarget(event.target)) event.stopPropagation();
+      }}
+    >
       <header className="listening-top">
         <button type="button" className="account-entry" onClick={onClose}>
           {t("listening.back")}
@@ -70,8 +95,29 @@ export function ListeningSheet({
       </header>
       <div className="listening-body">
         {!segment && <p className="stage-status">{t("listening.noTranscript")}</p>}
+        {segment && !revealed && (
+          <ListeningPractice
+            segment={segment}
+            allSegments={allSegments}
+            glossary={glossary}
+            language={language}
+            seed={seed}
+            mode={mode}
+            onModeChange={onModeChange}
+            isHard={isHard}
+            onToggleHard={onToggleHard}
+            onReplay={onReplay}
+            onSolved={onPrimary}
+            onMissed={onMissed}
+          />
+        )}
         {segment && revealed && (
           <div className="answer">
+            <div className="listening-reveal-tools">
+              <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
+                {isHard ? t("practice.markedHard") : t("practice.markHard")}
+              </button>
+            </div>
             {speaker && <p className="speaker">{speaker}</p>}
             <TokenizedSentence
               text={segment.line}
