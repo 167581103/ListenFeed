@@ -215,6 +215,122 @@ test("create_pool accepts localized label and description and rejects unknown lo
   if (!tooLong.ok) assert.equal(tooLong.error.code, "INVALID_INPUT");
 });
 
+test("upsert accepts a curated sentence challenge and rejects a target that is not in the line", () => {
+  const parsed = parseToolCall("upsert_card", {
+    externalId: "mix-challenge",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: compositeData(0),
+    transcript: [
+      {
+        speaker: "A",
+        line: "Coffee, please.",
+        challenge: {
+          target: "please",
+          tip: { en: "polite request", "zh-CN": "礼貌请求" },
+          choices: ["please", "thanks", "hello"],
+        },
+      },
+    ],
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok && parsed.tool.name === "upsert_card") {
+    assert.deepEqual(parsed.tool.transcript[0].challenge, {
+      target: "please",
+      tip: { en: "polite request", "zh-CN": "礼貌请求" },
+      choices: ["please", "thanks", "hello"],
+    });
+  }
+
+  const missing = parseToolCall("upsert_card", {
+    externalId: "mix-challenge",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: compositeData(0),
+    transcript: [{ speaker: "A", line: "Coffee, please.", challenge: { target: "tea" } }],
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.error.code, "INVALID_INPUT");
+
+  const shortChoices = parseToolCall("upsert_card", {
+    externalId: "mix-challenge",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: compositeData(0),
+    transcript: [{ speaker: "A", line: "Coffee, please.", challenge: { target: "please", choices: ["please"] } }],
+  });
+  assert.equal(shortChoices.ok, false);
+
+  const withoutTarget = parseToolCall("upsert_card", {
+    externalId: "mix-challenge",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: compositeData(0),
+    transcript: [
+      { speaker: "A", line: "Coffee, please.", challenge: { target: "please", choices: ["thanks", "hello"] } },
+    ],
+  });
+  assert.equal(withoutTarget.ok, false);
+});
+
+test("create_pool and update_pool accept a playback mode", () => {
+  const created = parseToolCall("create_pool", {
+    visibility: "private",
+    slug: "daily-jp",
+    label: "Daily",
+    mode: "sequential",
+  });
+  assert.equal(created.ok, true);
+  if (created.ok && created.tool.name === "create_pool") assert.equal(created.tool.mode, "sequential");
+
+  const omitted = parseToolCall("create_pool", {
+    visibility: "private",
+    slug: "daily-jp",
+    label: "Daily",
+  });
+  assert.equal(omitted.ok, true);
+  if (omitted.ok && omitted.tool.name === "create_pool") assert.equal(omitted.tool.mode, undefined);
+
+  const bad = parseToolCall("create_pool", {
+    visibility: "private",
+    slug: "daily-jp",
+    label: "Daily",
+    mode: "shuffle",
+  });
+  assert.equal(bad.ok, false);
+
+  const modeOnly = parseToolCall("update_pool", {
+    visibility: "private",
+    slug: "daily-jp",
+    mode: "interactive",
+  });
+  assert.equal(modeOnly.ok, true);
+  if (modeOnly.ok && modeOnly.tool.name === "update_pool") {
+    assert.equal(modeOnly.tool.mode, "interactive");
+    assert.equal(modeOnly.tool.label, undefined);
+    assert.equal(modeOnly.tool.description, undefined);
+  }
+
+  const catalog = toolCatalog() as { name: string; inputSchema: { properties?: { mode?: { enum?: string[] } } } }[];
+  const createSchema = catalog.find((entry) => entry.name === "create_pool");
+  assert.deepEqual(createSchema?.inputSchema.properties?.mode?.enum, ["recommended", "sequential", "interactive"]);
+  const upsert = catalog.find((entry) => entry.name === "upsert_card");
+  const challenge = JSON.stringify(upsert?.inputSchema);
+  assert.equal(challenge.includes("challenge"), true);
+});
+
 test("update_pool requires label or description and allows clearing description with null", () => {
   const empty = parseToolCall("update_pool", { visibility: "private", slug: "daily-jp" });
   assert.equal(empty.ok, false);

@@ -7,7 +7,8 @@ import {
   type LocalizedText,
 } from "./i18n";
 import { validateLevel, validateTemplateData, type FieldError, type TemplateId } from "./template-schemas";
-import type { TranscriptLine } from "./feed-types";
+import type { SentenceChallenge, TranscriptLine } from "./feed-types";
+import { isPoolMode, POOL_MODES, type PoolMode } from "./pool-snapshot";
 import {
   FORM_IDS,
   POS_CODES,
@@ -44,6 +45,7 @@ export type ParsedTool =
       slug: string;
       label: LocalizedText;
       description?: LocalizedText;
+      mode?: PoolMode;
     }
   | {
       name: "update_pool";
@@ -51,6 +53,7 @@ export type ParsedTool =
       slug: string;
       label?: LocalizedText;
       description?: LocalizedText | null;
+      mode?: PoolMode;
     }
   | {
       name: "delete_pool";
@@ -186,7 +189,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "create_pool",
       description:
-        "Create a channel (tag pool). The same slug returns the existing pool. Provide label and optional description as locale maps keyed by en, zh-CN, and ja (including en).",
+        "Create a channel (tag pool). The same slug returns the existing pool. Provide label and optional description as locale maps keyed by en, zh-CN, and ja (including en). mode defaults to recommended.",
       inputSchema: {
         type: "object",
         required: ["visibility", "slug", "label"],
@@ -195,13 +198,14 @@ export function toolCatalog(): unknown[] {
           slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,47}$" },
           label: localizedTextSchema(POOL_LABEL_MAX),
           description: localizedTextSchema(POOL_DESCRIPTION_MAX),
+          mode: { type: "string", enum: [...POOL_MODES] },
         },
       },
     },
     {
       name: "update_pool",
       description:
-        "Rename a channel (tag pool) or update its description, then rebuild snapshots. Provide label and/or description as plain strings or locale maps keyed by en, zh-CN, and ja (pass null for description to clear it).",
+        "Rename a channel (tag pool), update its description, or change its mode, then rebuild snapshots. Provide at least one of label, description, or mode. label and description are plain strings or locale maps keyed by en, zh-CN, and ja (pass null for description to clear it).",
       inputSchema: {
         type: "object",
         required: ["visibility", "slug"],
@@ -212,6 +216,7 @@ export function toolCatalog(): unknown[] {
           description: {
             oneOf: [{ type: "null" }, ...localizedTextSchema(POOL_DESCRIPTION_MAX).oneOf],
           },
+          mode: { type: "string", enum: [...POOL_MODES] },
         },
       },
     },
@@ -288,6 +293,22 @@ export function toolCatalog(): unknown[] {
                           "Ordered pure inflection chain for compound verb forms, e.g. [\"passive\", \"te\"] for 言われて. Split Vて + auxiliary verbs like います into separate tokens rather than putting aspect in formChain.",
                       },
                       senseIndex: { type: "integer", minimum: 0 },
+                    },
+                  },
+                },
+                challenge: {
+                  type: "object",
+                  description:
+                    "Optional keyword cloze curated for this sentence. target is an exact substring of line. choices, when present, are 2–6 unique options that include target.",
+                  required: ["target"],
+                  properties: {
+                    target: { type: "string", minLength: 1 },
+                    tip: localizedTextSchema(),
+                    choices: {
+                      type: "array",
+                      minItems: 2,
+                      maxItems: 6,
+                      items: { type: "string", minLength: 1 },
                     },
                   },
                 },
@@ -424,6 +445,8 @@ function parseCreatePool(args: Record<string, unknown>): { ok: true; tool: Parse
   if (!label.ok) return label;
   const description = parsePoolDescription(args.description, false);
   if (!description.ok) return description;
+  const mode = parsePoolMode(args.mode);
+  if (!mode.ok) return mode;
   return {
     ok: true,
     tool: {
@@ -432,6 +455,7 @@ function parseCreatePool(args: Record<string, unknown>): { ok: true; tool: Parse
       slug: args.slug,
       label: label.value,
       description: description.value ?? undefined,
+      ...(mode.value !== undefined ? { mode: mode.value } : {}),
     },
   };
 }
@@ -444,9 +468,12 @@ function parseUpdatePool(args: Record<string, unknown>): { ok: true; tool: Parse
   }
   const hasLabel = args.label !== undefined;
   const hasDescription = args.description !== undefined;
-  if (!hasLabel && !hasDescription) {
-    return fail("INVALID_INPUT", "provide at least one of label or description");
+  const hasMode = args.mode !== undefined;
+  if (!hasLabel && !hasDescription && !hasMode) {
+    return fail("INVALID_INPUT", "provide at least one of label, description, or mode");
   }
+  const mode = parsePoolMode(args.mode);
+  if (!mode.ok) return mode;
   let parsedLabel: LocalizedText | undefined;
   if (hasLabel) {
     const label = parsePoolLabel(args.label);
@@ -467,8 +494,19 @@ function parseUpdatePool(args: Record<string, unknown>): { ok: true; tool: Parse
       slug: args.slug,
       ...(hasLabel ? { label: parsedLabel } : {}),
       ...(hasDescription ? { description: parsedDescription } : {}),
+      ...(mode.value !== undefined ? { mode: mode.value } : {}),
     },
   };
+}
+
+function parsePoolMode(
+  value: unknown,
+): { ok: true; value?: PoolMode } | { ok: false; error: ContractError } {
+  if (value == null) return { ok: true, value: undefined };
+  if (!isPoolMode(value)) {
+    return fail("INVALID_INPUT", "mode must be recommended, sequential, or interactive");
+  }
+  return { ok: true, value };
 }
 
 function parseDeletePool(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
@@ -839,6 +877,59 @@ function parseTags(value: unknown): { ok: true; tags: string[] } | { ok: false; 
   return { ok: true, tags: [...new Set(value as string[])] };
 }
 
+function parseChallenge(
+  value: unknown,
+  line: string,
+  index: number,
+): { ok: true; value?: SentenceChallenge } | { ok: false; error: ContractError } {
+  if (value == null) return { ok: true, value: undefined };
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return fail("INVALID_INPUT", `transcript line ${index} challenge must be an object`);
+  }
+  const row = value as Record<string, unknown>;
+  if (typeof row.target !== "string" || row.target.trim() === "" || !line.includes(row.target)) {
+    return fail("INVALID_INPUT", `transcript line ${index} challenge.target must be a non-empty substring of line`);
+  }
+  const tipIssues: LocalizedIssue[] = [];
+  const tip = normalizeLocalizedText(row.tip, `transcript.${index}.challenge.tip`, tipIssues, {
+    required: false,
+    allowEmptyString: true,
+  });
+  if (tip === null || tipIssues.length > 0) {
+    return fail(
+      "INVALID_INPUT",
+      tipIssues[0]?.message ?? `transcript line ${index} challenge.tip must be a string or locale map`,
+      false,
+      tipIssues,
+    );
+  }
+  let choices: string[] | undefined;
+  if (row.choices != null) {
+    if (!Array.isArray(row.choices) || row.choices.length < 2 || row.choices.length > 6) {
+      return fail("INVALID_INPUT", `transcript line ${index} challenge.choices must be 2–6 unique non-empty strings including target`);
+    }
+    const parsed: string[] = [];
+    for (const choice of row.choices) {
+      if (typeof choice !== "string" || choice.trim() === "") {
+        return fail("INVALID_INPUT", `transcript line ${index} challenge.choices must be 2–6 unique non-empty strings including target`);
+      }
+      parsed.push(choice.trim());
+    }
+    if (new Set(parsed).size !== parsed.length || !parsed.includes(row.target)) {
+      return fail("INVALID_INPUT", `transcript line ${index} challenge.choices must be 2–6 unique non-empty strings including target`);
+    }
+    choices = parsed;
+  }
+  const challenge: SentenceChallenge = { target: row.target };
+  if (typeof tip === "string") {
+    if (tip.trim() !== "") challenge.tip = tip;
+  } else if (tip) {
+    challenge.tip = tip;
+  }
+  if (choices) challenge.choices = choices;
+  return { ok: true, value: challenge };
+}
+
 function parseTranscript(
   value: unknown,
 ): { ok: true; lines: TranscriptLine[] } | { ok: false; error: ContractError } {
@@ -891,12 +982,15 @@ function parseTranscript(
     ) {
       return fail("INVALID_INPUT", `transcript line ${index} has invalid timing`);
     }
+    const challenge = parseChallenge(row.challenge, row.line, index);
+    if (!challenge.ok) return challenge;
     lines.push({
       speaker: speaker ?? "",
       line: row.line,
       translation: translation ?? undefined,
       terms,
       ...(tokens !== undefined ? { tokens } : {}),
+      ...(challenge.value !== undefined ? { challenge: challenge.value } : {}),
       startMs: hasStart ? (row.startMs as number) : undefined,
       endMs: hasEnd ? (row.endMs as number) : undefined,
     });

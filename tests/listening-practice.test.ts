@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ListeningSegment } from "../lib/listening-segments";
+import {
+  buildKeywordClozeExercise,
+  buildWordTileExercise,
+  checkDictation,
+  pickChallengeSentenceIndex,
+} from "../lib/listening-practice";
+import type { GlossaryMap } from "../lib/word-lookup";
+
+function segment(partial: Partial<ListeningSegment> & Pick<ListeningSegment, "line">): ListeningSegment {
+  return {
+    speaker: "A",
+    startMs: 0,
+    endMs: 4000,
+    ...partial,
+  };
+}
+
+test("word tiles keep English and Japanese sentences reconstructable and within an ergonomic count", () => {
+  const english = buildWordTileExercise(
+    {
+      line: "I went to the store yesterday.",
+      tokens: [
+        { text: "I" },
+        { text: " " },
+        { text: "went" },
+        { text: " " },
+        { text: "to" },
+        { text: " " },
+        { text: "the" },
+        { text: " " },
+        { text: "store" },
+        { text: " " },
+        { text: "yesterday" },
+        { text: "." },
+      ],
+    },
+    "en",
+    "english-seed",
+  );
+  assert.equal(english.punctuationSuffix, ".");
+  assert.equal(english.answer.join("") + english.punctuationSuffix, "I went to the store yesterday.");
+  assert.ok(english.answer.length >= 3 && english.answer.length <= 9);
+  assert.deepEqual(english.answer, ["I ", "went to the ", "store ", "yesterday"]);
+  assert.notDeepEqual(english.tiles.map((tile) => tile.text), english.answer);
+  assert.deepEqual(
+    buildWordTileExercise(
+      { line: "I went to the store yesterday.", tokens: [{ text: "I" }, { text: " went" }, { text: " yesterday." }] },
+      "en",
+      "english-seed",
+    ).tiles.map((tile) => tile.id),
+    buildWordTileExercise(
+      { line: "I went to the store yesterday.", tokens: [{ text: "I" }, { text: " went" }, { text: " yesterday." }] },
+      "en",
+      "english-seed",
+    ).tiles.map((tile) => tile.id),
+  );
+
+  const japanese = buildWordTileExercise(
+    {
+      line: "今日はいい天気ですね。",
+      tokens: [
+        { text: "今日" },
+        { text: "は" },
+        { text: "いい" },
+        { text: "天気" },
+        { text: "です" },
+        { text: "ね" },
+        { text: "。" },
+      ],
+    },
+    "ja",
+    "ja-seed",
+  );
+  assert.equal(japanese.punctuationSuffix, "。");
+  assert.equal(japanese.answer.join("") + japanese.punctuationSuffix, "今日はいい天気ですね。");
+  assert.deepEqual(japanese.answer, ["今日は", "いい", "天気ですね"]);
+  assert.notDeepEqual(japanese.tiles.map((tile) => tile.text), japanese.answer);
+
+  const spoken = buildWordTileExercise(segment({ line: "I went to the store yesterday morning." }), "en");
+  assert.equal(spoken.punctuationSuffix, ".");
+  assert.equal(spoken.answer.join("") + spoken.punctuationSuffix, "I went to the store yesterday morning.");
+  assert.ok(spoken.tiles.length >= 3 && spoken.tiles.length <= 9);
+
+  const thanks = buildWordTileExercise(segment({ line: "Thanks!" }), "en");
+  assert.deepEqual(thanks.answer, ["Thanks"]);
+  assert.equal(thanks.punctuationSuffix, "!");
+
+  const yes = buildWordTileExercise(segment({ line: "はい" }), "ja");
+  assert.deepEqual(yes.answer, ["はい"]);
+  assert.equal(yes.tiles.length, 1);
+
+  const chars = [..."あいうえおかきくけこさしすせそたちつてと"];
+  const many = buildWordTileExercise(
+    {
+      line: chars.join(""),
+      tokens: chars.map((text) => ({ text })),
+    },
+    "ja",
+  );
+  assert.ok(many.answer.length >= 3 && many.answer.length <= 9);
+  assert.equal(many.answer.join(""), chars.join(""));
+  assert.equal(many.answer.every((tile) => [...tile].length === 1), false);
+});
+
+test("keyword cloze prefers curated blanks, then terms, glossary senses, and an automatic content word", () => {
+  const line = segment({
+    line: "Coffee, please.",
+    challenge: {
+      target: "please",
+      tip: { en: "polite request", "zh-CN": "礼貌请求" },
+      choices: ["please", "thanks", "hello"],
+    },
+  });
+  const curated = buildKeywordClozeExercise({
+    segment: line,
+    allSegments: [line],
+    locale: "zh-CN",
+    translationLocale: "zh-CN",
+    language: "en",
+    seed: "curated",
+  });
+  assert.ok(curated);
+  assert.equal(curated.source, "curated");
+  assert.equal(curated.target, "please");
+  assert.equal(curated.tip, "礼貌请求");
+  assert.equal(curated.prefix, "Coffee, ");
+  assert.equal(curated.suffix, ".");
+  assert.deepEqual([...curated.choices].sort(), ["hello", "please", "thanks"]);
+
+  const termsLine = segment({
+    line: "Coffee, please.",
+    terms: ["please: polite request"],
+  });
+  const fromTerms = buildKeywordClozeExercise({
+    segment: termsLine,
+    allSegments: [termsLine],
+    locale: "en",
+    translationLocale: "en",
+    language: "en",
+    seed: "terms",
+  });
+  assert.ok(fromTerms);
+  assert.equal(fromTerms.source, "terms");
+  assert.equal(fromTerms.target, "please");
+  assert.equal(fromTerms.tip, "polite request");
+  assert.equal(fromTerms.choices.includes("please"), true);
+  assert.ok(fromTerms.choices.length >= 2 && fromTerms.choices.length <= 4);
+
+  const glossary: GlossaryMap = {
+    tenki: { lemma: "天気", reading: "てんき", pos: "noun", senses: [{ "zh-CN": "天气", en: "weather" }] },
+    wa: { lemma: "は", reading: "は", pos: "particle", senses: ["topic"] },
+  };
+  const glossaryLine = segment({
+    line: "天気がいい",
+    tokens: [{ text: "天気", ref: "tenki" }, { text: "が" }, { text: "いい" }],
+  });
+  const fromGlossary = buildKeywordClozeExercise({
+    segment: glossaryLine,
+    allSegments: [glossaryLine],
+    glossary,
+    locale: "en",
+    translationLocale: "zh-CN",
+    language: "ja",
+    seed: "glossary",
+  });
+  assert.ok(fromGlossary);
+  assert.equal(fromGlossary.source, "glossary");
+  assert.equal(fromGlossary.target, "天気");
+  assert.equal(fromGlossary.tip, "天气");
+  assert.equal(fromGlossary.prefix, "");
+  assert.equal(fromGlossary.suffix, "がいい");
+
+  const autoLine = segment({
+    line: "I went to the store yesterday morning.",
+    translation: { "zh-CN": "我昨天早上去了商店。" },
+  });
+  const other = segment({ line: "Could you pass the coffee cup?" });
+  const auto = buildKeywordClozeExercise({
+    segment: autoLine,
+    allSegments: [autoLine, other],
+    locale: "en",
+    translationLocale: "zh-CN",
+    language: "en",
+    seed: "auto",
+  });
+  assert.ok(auto);
+  assert.equal(auto.source, "auto");
+  assert.equal(auto.target, "yesterday");
+  assert.equal(auto.choices.includes("yesterday"), true);
+  assert.equal(new Set(auto.choices).size, auto.choices.length);
+  assert.ok(auto.choices.length >= 2 && auto.choices.length <= 4);
+  assert.equal(auto.tip.includes("9 letters"), true);
+  assert.equal(auto.prefix + auto.target + auto.suffix, autoLine.line);
+});
+
+test("dictation accepts normalized English and Japanese kana readings", () => {
+  const english = checkDictation("i went to the store", segment({ line: "I went to the store." }), undefined, "en");
+  assert.equal(english.ok, true);
+  assert.equal(english.normalizedExpected, "i went to the store");
+  assert.equal(english.matchedWords.every((word) => word.matched), true);
+
+  const missed = checkDictation("i went too the store", segment({ line: "I went to the store." }), undefined, "en");
+  assert.equal(missed.ok, false);
+  assert.equal(missed.matchedWords.find((word) => word.text === "to")?.matched, false);
+  assert.equal(missed.matchedWords.find((word) => word.text === "store")?.matched, true);
+
+  const wide = checkDictation("Ｉ　ｗｅｎｔ　ｔｏ　ｔｈｅ　ｓｔｏｒｅ", segment({ line: "I went to the store." }), undefined, "en");
+  assert.equal(wide.ok, true);
+
+  const glossary: GlossaryMap = {
+    kyou: { lemma: "今日", reading: "きょう", pos: "noun", senses: ["today"] },
+    ii: { lemma: "いい", reading: "いい", pos: "adj-i", senses: ["good"] },
+    tenki: { lemma: "天気", reading: "てんき", pos: "noun", senses: ["weather"] },
+  };
+  const japanese = segment({
+    line: "今日はいい天気です",
+    tokens: [
+      { text: "今日", ref: "kyou" },
+      { text: "は" },
+      { text: "いい", ref: "ii" },
+      { text: "天気", ref: "tenki" },
+      { text: "です" },
+    ],
+  });
+  const kana = checkDictation("きょうはいいてんきです", japanese, glossary, "ja");
+  assert.equal(kana.ok, true);
+  assert.equal(kana.normalizedInput, "きょうはいいてんきです");
+  assert.equal(kana.matchedWords.every((word) => word.matched), true);
+
+  const partial = checkDictation("きょうはわるいてんきです", japanese, glossary, "ja");
+  assert.equal(partial.ok, false);
+  assert.equal(partial.matchedWords.find((word) => word.text === "今日")?.matched, true);
+  assert.equal(partial.matchedWords.find((word) => word.text === "いい")?.matched, false);
+  assert.equal(partial.matchedWords.find((word) => word.text === "天気")?.matched, true);
+  assert.equal(partial.matchedWords.find((word) => word.text === "です")?.matched, true);
+
+  const katakana = checkDictation("こーひー", segment({ line: "コーヒー" }), undefined, "ja");
+  assert.equal(katakana.ok, true);
+});
+
+test("challenge sentence selection skips short filler lines and prefers marked hard sentences", () => {
+  const segments = [
+    segment({ line: "はい", startMs: 0, endMs: 400 }),
+    segment({ line: "ありがとうございます", startMs: 400, endMs: 1600 }),
+    segment({
+      line: "今日はいい天気ですね",
+      startMs: 1600,
+      endMs: 5200,
+      tokens: [{ text: "今日" }, { text: "は" }, { text: "いい" }, { text: "天気" }, { text: "です" }, { text: "ね" }],
+    }),
+    segment({ line: "OK", startMs: 5200, endMs: 5600 }),
+  ];
+  assert.equal(pickChallengeSentenceIndex(segments, [], "seed-a"), 2);
+  assert.equal(pickChallengeSentenceIndex(segments, [0], "seed-a"), 0);
+  assert.equal(pickChallengeSentenceIndex(segments, [0, 99, -1], "seed-a"), 0);
+  assert.equal(pickChallengeSentenceIndex([], [], "seed-a"), 0);
+
+  const tied = [
+    segment({ line: "The weather is nice today.", startMs: 0, endMs: 4000 }),
+    segment({ line: "Where is the train station?", startMs: 4000, endMs: 8000 }),
+  ];
+  const first = pickChallengeSentenceIndex(tied, [], "alpha");
+  assert.equal(pickChallengeSentenceIndex(tied, [], "alpha"), first);
+  assert.ok(first === 0 || first === 1);
+});

@@ -16,6 +16,15 @@ export type ListeningOption = {
 
 export type LearningMode = "quiz" | "sentence-listening";
 
+export type SentenceChallenge = {
+  /** Exact substring inside TranscriptLine.line to blank out. */
+  target: string;
+  /** Contextual learner hint for the blank. */
+  tip?: LocalizedText;
+  /** Optional multiple-choice options including `target` (2 to 6 items). */
+  choices?: string[];
+};
+
 export type TranscriptLine = {
   speaker: LocalizedText;
   line: string;
@@ -25,11 +34,38 @@ export type TranscriptLine = {
   terms?: LocalizedTerms;
   /** Pre-segmented clickable spans whose text concatenates to `line`. */
   tokens?: TextToken[];
+  /** Agent-curated keyword blank inside `line`. */
+  challenge?: SentenceChallenge;
   /** Sentence start in the source audio. Required for precise listening mode. */
   startMs?: number;
   /** Sentence end in the source audio. Required for precise listening mode. */
   endMs?: number;
 };
+
+export function readSentenceChallenge(value: unknown, line: string): SentenceChallenge | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  if (typeof row.target !== "string" || row.target.trim() === "" || !line.includes(row.target)) return undefined;
+  const challenge: SentenceChallenge = { target: row.target };
+  if (typeof row.tip === "string") {
+    if (row.tip.trim() !== "") challenge.tip = row.tip;
+  } else if (row.tip && typeof row.tip === "object" && !Array.isArray(row.tip)) {
+    const tip: Record<string, string> = {};
+    for (const [key, entry] of Object.entries(row.tip)) {
+      if (typeof entry === "string" && entry.trim() !== "") tip[key] = entry;
+    }
+    if (Object.keys(tip).length > 0) challenge.tip = tip as LocalizedText;
+  }
+  if (Array.isArray(row.choices)) {
+    const choices = row.choices
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim())
+      .filter((item) => item !== "");
+    const unique = [...new Set(choices)];
+    if (unique.length >= 2 && unique.length <= 6 && unique.includes(row.target)) challenge.choices = unique;
+  }
+  return challenge;
+}
 
 /**
  * Optional ranking/recommendation features. Reserved now, populated by the

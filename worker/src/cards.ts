@@ -5,8 +5,10 @@ import {
   resolveLocalizedText,
   type LocalizedText,
 } from "../../lib/i18n";
+import { readSentenceChallenge } from "../../lib/feed-types";
 import type { ParsedTool, Scope } from "../../lib/mcp-contract";
-import { poolDescriptionFromRow, poolLabelFromRow } from "../../lib/pool-snapshot";
+import { normalizePoolMode, poolDescriptionFromRow, poolLabelFromRow } from "../../lib/pool-snapshot";
+import { transcriptLineI18n } from "../../lib/published-item";
 import { allows, requireScope, type Actor } from "./auth";
 import { bucketFor, bucketName, findAudio, objectKey, presignPut, requireUploaded } from "./audio";
 import { one, rows, type Sql } from "./db";
@@ -23,7 +25,7 @@ type DeletePoolTool = Extract<ParsedTool, { name: "delete_pool" }>;
 export async function listPools(sql: Sql, actor: Actor, visibility?: "public" | "private") {
   const listed = await rows(
     sql,
-    `SELECT visibility, slug, label, description, i18n,
+    `SELECT visibility, slug, label, description, i18n, mode,
             (SELECT count(*)::int FROM feed_item_pools fip
                JOIN feed_items fi ON fi.id = fip.feed_item_id
               WHERE fip.pool_id = pools.id AND fi.status = 'published') AS count
@@ -39,6 +41,7 @@ export async function listPools(sql: Sql, actor: Actor, visibility?: "public" | 
       slug: row.slug,
       label: poolLabelFromRow(row),
       description: poolDescriptionFromRow(row),
+      mode: normalizePoolMode(row.mode),
       count: Number(row.count ?? 0),
     })),
   };
@@ -56,17 +59,19 @@ export async function createPool(env: Env, sql: Sql, actor: Actor, tool: PoolToo
       slug: tool.slug,
       label: poolLabelFromRow(existing),
       description: poolDescriptionFromRow(existing),
+      mode: normalizePoolMode(existing.mode),
       created: false,
     };
   }
   const stored = serializePoolMeta(tool.label, tool.description ?? null);
+  const mode = tool.mode ?? "recommended";
   try {
     const created = await one(
       sql,
-      `INSERT INTO pools (visibility, owner_id, slug, label, description, i18n)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-       RETURNING id, label, description, i18n`,
-      [tool.visibility, ownerId, tool.slug, stored.label, stored.description, stored.i18nJson],
+      `INSERT INTO pools (visibility, owner_id, slug, label, description, i18n, mode)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+       RETURNING id, label, description, i18n, mode`,
+      [tool.visibility, ownerId, tool.slug, stored.label, stored.description, stored.i18nJson, mode],
     );
     await rebuildScope(env, sql, { visibility: tool.visibility, ownerId });
     return {
@@ -75,6 +80,7 @@ export async function createPool(env: Env, sql: Sql, actor: Actor, tool: PoolToo
       slug: tool.slug,
       label: created ? poolLabelFromRow(created) : tool.label,
       description: created ? poolDescriptionFromRow(created) : tool.description ?? null,
+      mode: normalizePoolMode(created?.mode ?? mode),
       created: true,
     };
   } catch (error) {
@@ -87,6 +93,7 @@ export async function createPool(env: Env, sql: Sql, actor: Actor, tool: PoolToo
       slug: tool.slug,
       label: poolLabelFromRow(again),
       description: poolDescriptionFromRow(again),
+      mode: normalizePoolMode(again.mode),
       created: false,
     };
   }
@@ -102,6 +109,7 @@ export async function updatePool(env: Env, sql: Sql, actor: Actor, tool: UpdateP
   const nextLabel: LocalizedText = tool.label !== undefined ? tool.label : poolLabelFromRow(existing);
   const nextDescription: LocalizedText | null =
     tool.description !== undefined ? tool.description : poolDescriptionFromRow(existing);
+  const nextMode = tool.mode ?? normalizePoolMode(existing.mode);
   const stored = serializePoolMeta(nextLabel, nextDescription);
 
   const updated = await one(
@@ -109,10 +117,11 @@ export async function updatePool(env: Env, sql: Sql, actor: Actor, tool: UpdateP
     `UPDATE pools
         SET label = $2,
             description = $3,
-            i18n = $4::jsonb
+            i18n = $4::jsonb,
+            mode = $5
       WHERE id = $1
-      RETURNING id, label, description, i18n`,
-    [existing.id, stored.label, stored.description, stored.i18nJson],
+      RETURNING id, label, description, i18n, mode`,
+    [existing.id, stored.label, stored.description, stored.i18nJson, nextMode],
   );
   await rebuildScope(env, sql, { visibility: tool.visibility, ownerId });
   return {
@@ -121,6 +130,7 @@ export async function updatePool(env: Env, sql: Sql, actor: Actor, tool: UpdateP
     slug: tool.slug,
     label: updated ? poolLabelFromRow(updated) : nextLabel,
     description: updated ? poolDescriptionFromRow(updated) : nextDescription,
+    mode: normalizePoolMode(updated?.mode ?? nextMode),
   };
 }
 
@@ -310,12 +320,14 @@ export async function getCard(
     const speaker = i18n?.speaker ?? lineRow.speaker ?? "";
     const translation = i18n?.translation ?? lineRow.translation ?? undefined;
     const terms = i18n?.terms ?? (Array.isArray(lineRow.terms) ? lineRow.terms : []);
+    const challenge = readSentenceChallenge(i18n?.challenge, lineRow.line);
     return [
       {
         speaker,
         line: lineRow.line,
         ...(translation != null ? { translation } : {}),
         terms,
+        ...(challenge ? { challenge } : {}),
         ...(Array.isArray(lineRow.tokens) && lineRow.tokens.length > 0 ? { tokens: lineRow.tokens } : {}),
         ...(typeof lineRow.startMs === "number" ? { startMs: lineRow.startMs } : {}),
         ...(typeof lineRow.endMs === "number" ? { endMs: lineRow.endMs } : {}),
@@ -557,11 +569,8 @@ async function replaceChildren(sql: Sql, feedItemId: string, tool: UpsertTool, p
     const lineParams: unknown[] = [];
     let offset = 1;
     for (const [index, line] of tool.transcript.entries()) {
-      const i18nPayload: Record<string, unknown> = {};
-      if (isLocalizedMap(line.speaker)) i18nPayload.speaker = line.speaker;
-      if (isLocalizedMap(line.translation)) i18nPayload.translation = line.translation;
-      if (isLocalizedMap(line.terms)) i18nPayload.terms = line.terms;
-      const i18nJson = Object.keys(i18nPayload).length > 0 ? JSON.stringify(i18nPayload) : null;
+      const i18nPayload = transcriptLineI18n(line);
+      const i18nJson = i18nPayload ? JSON.stringify(i18nPayload) : null;
       const tokensJson = line.tokens && line.tokens.length > 0 ? JSON.stringify(line.tokens) : null;
       lineValues.push(
         `($${offset}, $${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}::jsonb, $${offset + 7}::jsonb, $${offset + 8}, $${offset + 9}, $${offset + 10})`,
@@ -633,7 +642,7 @@ async function resolvePools(sql: Sql, tool: UpsertTool, ownerId: string | null):
 async function findPool(sql: Sql, visibility: string, ownerId: string | null, slug: string) {
   return one(
     sql,
-    `SELECT id, label, description, i18n FROM pools
+    `SELECT id, label, description, i18n, mode FROM pools
       WHERE visibility = $1 AND slug = $2 AND owner_id IS NOT DISTINCT FROM $3::uuid`,
     [visibility, slug, ownerId],
   );

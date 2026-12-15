@@ -11,18 +11,31 @@ export type PublishableItem = PublishedItem & {
   tagSlugs: string[];
 };
 
+export const POOL_MODES = ["recommended", "sequential", "interactive"] as const;
+export type PoolMode = (typeof POOL_MODES)[number];
+
+export function isPoolMode(value: unknown): value is PoolMode {
+  return typeof value === "string" && (POOL_MODES as readonly string[]).includes(value);
+}
+
+export function normalizePoolMode(value: unknown): PoolMode {
+  return isPoolMode(value) ? value : "recommended";
+}
+
 export type KnownPool = {
   visibility: "public" | "private";
   ownerId: string | null;
   slug: string;
   label: LocalizedText;
   description: LocalizedText | null;
+  mode?: PoolMode;
 };
 
 export type PoolIndexTag = {
   slug: string;
   label: LocalizedText;
   description: LocalizedText | null;
+  mode: PoolMode;
   count: number;
   latestPage: number;
   maxSeq: number;
@@ -107,6 +120,7 @@ export function buildSnapshots(args: {
         slug: pool.slug,
         label: pool.label,
         description: pool.description,
+        mode: normalizePoolMode(pool.mode),
         ...summary,
         prefix: `tags/${pool.slug}`,
       });

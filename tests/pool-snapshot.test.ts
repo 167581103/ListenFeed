@@ -48,7 +48,19 @@ test("a private pool never writes the public feed", () => {
   const index = JSON.parse(targets[0].files.find((file) => file.key.endsWith("index.json"))!.body);
   assert.equal(index.tags[0].slug, "daily");
   assert.equal(index.tags[0].count, 1);
+  assert.equal(index.tags[0].mode, "recommended");
   assert.equal(index.all.count, 1);
+});
+
+test("pool index tags keep an explicit playback mode", () => {
+  const targets = buildSnapshots({
+    items: [item({ id: "ep-2", visibility: "public", ownerId: null, seq: 2, tagSlugs: ["show"] })],
+    pools: [{ visibility: "public", ownerId: null, slug: "show", label: "Show", description: null, mode: "sequential" }],
+    generatedAt: "2026-12-16T00:00:00.000Z",
+  });
+  const index = JSON.parse(targets[0].files.find((file) => file.key === "feed/public/index.json")!.body);
+  assert.equal(index.tags[0].mode, "sequential");
+  assert.equal(index.tags[0].slug, "show");
 });
 
 test("buildSnapshots preserves localized pool metadata and writes empty scope when ensureScopes is given", () => {
