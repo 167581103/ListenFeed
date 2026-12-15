@@ -90,6 +90,14 @@ export type ParsedTool =
       visibility?: Visibility;
       candidates: { text: string; reading?: string; pos?: PosCode }[];
     }
+  | {
+      name: "get_vocab_occurrences";
+      vocabId?: string;
+      key?: string;
+      visibility?: Visibility;
+      senseIndex?: number;
+      limit?: number;
+    }
   | { name: "publish_pool"; visibility: Visibility; tags?: string[] }
   | { name: "archive_card"; externalId: string; visibility: Visibility; autoPublish: boolean };
 
@@ -122,6 +130,8 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
       return parseGetCard(args);
     case "lookup_vocab":
       return parseLookupVocab(args);
+    case "get_vocab_occurrences":
+      return parseGetVocabOccurrences(args);
     case "publish_pool":
       return parsePublish(args);
     case "archive_card":
@@ -350,6 +360,21 @@ export function toolCatalog(): unknown[] {
               },
             },
           },
+        },
+      },
+    },
+    {
+      name: "get_vocab_occurrences",
+      description:
+        "Query the cross-card inverted index to find published sentences and audio spans where a canonical vocabulary entry appears, ranked by matching senseIndex and recency.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          vocabId: { type: "string", description: "Canonical vocab entry UUID from lookup_vocab or get_card." },
+          key: { type: "string", description: "Canonical natural key such as ja:積もる:つもる:v5r (alternative to vocabId)." },
+          visibility: { type: "string", enum: ["public", "private"] },
+          senseIndex: { type: "integer", minimum: 0 },
+          limit: { type: "integer", minimum: 1, maximum: 50 },
         },
       },
     },
@@ -699,6 +724,60 @@ function parseLookupVocab(args: Record<string, unknown>): { ok: true; tool: Pars
       language: args.language.trim().toLowerCase(),
       visibility: visibility.value,
       candidates,
+    },
+  };
+}
+
+function parseGetVocabOccurrences(
+  args: Record<string, unknown>,
+): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  const hasVocabId = args.vocabId != null;
+  const hasKey = args.key != null;
+  if (!hasVocabId && !hasKey) {
+    return fail("INVALID_INPUT", "provide either vocabId or key");
+  }
+  let vocabId: string | undefined;
+  if (hasVocabId) {
+    if (typeof args.vocabId !== "string" || !UUID.test(args.vocabId.trim())) {
+      return fail("INVALID_INPUT", "vocabId must be a valid uuid");
+    }
+    vocabId = args.vocabId.trim().toLowerCase();
+  }
+  let key: string | undefined;
+  if (hasKey) {
+    if (typeof args.key !== "string" || args.key.trim() === "" || args.key.trim().length > 160) {
+      return fail("INVALID_INPUT", "key must be a non-empty string up to 160 characters");
+    }
+    key = args.key.trim();
+  }
+  const visibility = optionalVisibility(args.visibility);
+  if (!visibility.ok) return fail("INVALID_INPUT", "visibility must be public or private");
+
+  let senseIndex: number | undefined;
+  if (args.senseIndex != null) {
+    if (typeof args.senseIndex !== "number" || !Number.isInteger(args.senseIndex) || args.senseIndex < 0) {
+      return fail("INVALID_INPUT", "senseIndex must be a non-negative integer");
+    }
+    senseIndex = args.senseIndex;
+  }
+
+  let limit: number | undefined;
+  if (args.limit != null) {
+    if (typeof args.limit !== "number" || !Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50) {
+      return fail("INVALID_INPUT", "limit must be an integer between 1 and 50");
+    }
+    limit = args.limit;
+  }
+
+  return {
+    ok: true,
+    tool: {
+      name: "get_vocab_occurrences",
+      ...(vocabId !== undefined ? { vocabId } : {}),
+      ...(key !== undefined ? { key } : {}),
+      visibility: visibility.value,
+      ...(senseIndex !== undefined ? { senseIndex } : {}),
+      ...(limit !== undefined ? { limit } : {}),
     },
   };
 }

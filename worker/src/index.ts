@@ -3,6 +3,7 @@ import { resolveRequestLocale } from "../../lib/i18n/locale";
 import { empty, errorResponse, json } from "./http";
 import { handleMcp } from "./mcp";
 import { handleAuth, handlePrivate } from "./private";
+import { handleVocab } from "./vocab";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -23,6 +24,7 @@ export default {
       }
       if (url.pathname.startsWith("/auth")) return await handleAuth(request, env, origin);
       if (url.pathname.startsWith("/private/")) return await handlePrivate(request, env, origin);
+      if (url.pathname.startsWith("/vocab/")) return await handleVocab(request, env, origin);
       throw new ApiError(404, "NOT_FOUND", "Not found");
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error, origin);

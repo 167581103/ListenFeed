@@ -12,7 +12,7 @@ import { bucketFor, bucketName, findAudio, objectKey, presignPut, requireUploade
 import { one, rows, type Sql } from "./db";
 import { ApiError } from "./errors";
 import { deletePoolSnapshots, rebuildScope, relativePools, shortPrefix } from "./publish";
-import { syncUpsertGlossary } from "./vocab";
+import { clearCardOccurrences, replaceCardOccurrences, syncUpsertGlossary } from "./vocab";
 
 type UploadTool = Extract<ParsedTool, { name: "create_audio_upload" }>;
 type UpsertTool = Extract<ParsedTool, { name: "upsert_card" }>;
@@ -244,6 +244,7 @@ export async function upsertCard(env: Env, sql: Sql, actor: Actor, tool: UpsertT
   const status = publishNow ? "published" : "reviewing";
   const saved = await writeCard(sql, actor.id, ownerId, syncedTool, String(audio.id), status);
   await replaceChildren(sql, saved.id, syncedTool, poolIds);
+  const { count: occurrenceCount } = await replaceCardOccurrences(sql, saved.id, ownerId, syncedTool);
   let publishedPools: string[] = [];
   if (publishNow) {
     const rebuilt = await rebuildScope(env, sql, { visibility: syncedTool.visibility, ownerId });
@@ -256,7 +257,7 @@ export async function upsertCard(env: Env, sql: Sql, actor: Actor, tool: UpsertT
     version: saved.version,
     status,
     publishedPools,
-    ...(vocabStats ? { vocab: vocabStats } : {}),
+    ...(vocabStats ? { vocab: { ...vocabStats, occurrences: occurrenceCount } } : {}),
   };
 }
 
@@ -414,6 +415,7 @@ export async function archiveCard(
     [existing.id],
   );
   await sql.query("UPDATE feed_items SET status = 'archived', updated_at = now() WHERE id = $1", [existing.id]);
+  await clearCardOccurrences(sql, String(existing.id));
   let rebuiltPools: string[] = [];
   if (autoPublish) {
     const rebuilt = await rebuildScope(env, sql, { visibility, ownerId });
