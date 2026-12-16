@@ -6,7 +6,7 @@ import type { ListeningSegment } from "@/lib/listening-segments";
 import { isInteractivePointerTarget } from "@/lib/shell-swipe";
 import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
-import { ListeningPractice } from "./listening-practice";
+import { ListeningPractice, ShadowControl } from "./listening-practice";
 import { TokenizedSentence, type SelectedWord } from "./tokenized-sentence";
 
 function translationBarWidths(text: string): { first: number; second: number | null } {
@@ -157,6 +157,7 @@ export function ListeningSheet({
       </div>
       {segment && (
         <div className="listening-actions">
+          <ShadowControl key={seed} />
           <div className="listening-pair">
             <button type="button" className="secondary-action" onClick={onPrev} disabled={index === 0}>
               {t("listening.prevSentence")}

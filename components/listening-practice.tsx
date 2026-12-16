@@ -103,7 +103,6 @@ export function ListeningPractice({
       )}
       {activeMode === "blind" && <p className="practice-hint">{t("practice.blindHint")}</p>}
       <div className="practice-tools">
-        <ShadowControl key={seed} />
         <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
           {isHard ? t("practice.markedHard") : t("practice.markHard")}
         </button>
@@ -271,7 +270,7 @@ function ClozeChoices({
   const [missed, setMissed] = useState<string[]>([]);
   const [revealed, setRevealed] = useState(false);
   const right = picked === exercise.target;
-  const blank = right || revealed ? exercise.target : "[ ___ ]";
+  const filled = right || revealed;
 
   const choose = (choice: string) => {
     if (right || revealed || missed.includes(choice)) return;
@@ -294,7 +293,13 @@ function ClozeChoices({
     <div className="practice-cloze-block">
       <p className="practice-cloze">
         <span>{exercise.prefix}</span>
-        <span className={right || revealed ? "practice-blank right" : "practice-blank"}>{blank}</span>
+        {filled ? (
+          <span className="practice-blank right">{exercise.target}</span>
+        ) : (
+          <span className="practice-blank" role="img" aria-label={t("practice.clozeBlank")}>
+            {"\u00A0"}
+          </span>
+        )}
         <span>{exercise.suffix}</span>
       </p>
       {exercise.tip && <p className="practice-tip">{exercise.tip}</p>}
@@ -472,7 +477,7 @@ function Dictation({
   );
 }
 
-function ShadowControl() {
+export function ShadowControl() {
   const { t } = useI18n();
   const [supported, setSupported] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -564,18 +569,23 @@ function ShadowControl() {
   };
 
   return (
-    <>
-      <button type="button" className={recording ? "practice-chip recording" : "practice-chip"} aria-pressed={recording} onClick={() => void toggle()}>
-        {recording && <span className="practice-rec" aria-hidden="true" />}
-        {recording ? t("practice.shadowStop") : t("practice.shadow")}
-      </button>
-      {mineUrl && !recording && (
-        <button type="button" className="practice-chip" onClick={playMine}>
+    <div className="listening-shadow">
+      <div className="listening-pair">
+        <button
+          type="button"
+          className={recording ? "secondary-action recording" : "secondary-action"}
+          aria-pressed={recording}
+          onClick={() => void toggle()}
+        >
+          {recording && <span className="practice-rec" aria-hidden="true" />}
+          {recording ? t("practice.shadowStop") : t("practice.shadow")}
+        </button>
+        <button type="button" className="secondary-action" onClick={playMine} disabled={!mineUrl || recording}>
           {t("practice.playMine")}
         </button>
-      )}
-      {denied && <span className="practice-note">{t("practice.micDenied")}</span>}
+      </div>
+      {denied && <p className="practice-note">{t("practice.micDenied")}</p>}
       <audio ref={audioRef} className="practice-mine-audio" preload="auto" aria-hidden="true" />
-    </>
+    </div>
   );
 }

@@ -9,7 +9,7 @@ import { pickChallengeSentenceIndex } from "@/lib/listening-practice";
 import { isInteractivePointerTarget } from "@/lib/shell-swipe";
 import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
-import { ListeningPractice } from "./listening-practice";
+import { ListeningPractice, ShadowControl } from "./listening-practice";
 import { TokenizedSentence, type SelectedWord } from "./tokenized-sentence";
 
 function translationBarWidths(text: string): { first: number; second: number | null } {
@@ -220,6 +220,7 @@ export function ChallengeStage({
           allowBlind={false}
         />
       )}
+      <ShadowControl key={`${item.id}:${index}:${session}:${roll}`} />
     </div>
   );
 }

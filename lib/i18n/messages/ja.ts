@@ -94,6 +94,7 @@ export const ja: MessageCatalog = {
   "practice.correct": "正解",
   "practice.blindHint": "聞いてから「聞き取れた」を押してください。",
   "practice.clozeEmpty": "この文は並べ替えです。",
+  "practice.clozeBlank": "空欄",
   "practice.reveal": "答えを見る",
   "practice.dictationPlaceholder": "聞こえた文を入力",
 

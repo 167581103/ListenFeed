@@ -92,6 +92,7 @@ export const zhCN = {
   "practice.correct": "正确",
   "practice.blindHint": "先听这一句，然后点「听懂了」。",
   "practice.clozeEmpty": "这句改用拼词。",
+  "practice.clozeBlank": "空白",
   "practice.reveal": "看答案",
   "practice.dictationPlaceholder": "输入听到的内容",
 

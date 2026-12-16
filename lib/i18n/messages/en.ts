@@ -94,6 +94,7 @@ export const en: MessageCatalog = {
   "practice.correct": "Correct",
   "practice.blindHint": "Listen, then tap Got it.",
   "practice.clozeEmpty": "Tiles for this line.",
+  "practice.clozeBlank": "Blank",
   "practice.reveal": "Reveal",
   "practice.dictationPlaceholder": "Type what you hear",
 
