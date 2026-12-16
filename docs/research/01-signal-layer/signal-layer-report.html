@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>句级疑点与词级检索</title>
+<style>
+  :root{
+    --paper:#ffffff;
+    --canvas:#e9e9e9;
+    --ink:#111111;
+    --ink-soft:#333333;
+    --ink-faint:#6b6b6b;
+    --rule:#111111;
+    --rule-soft:#c8c8c8;
+    --wash:#f4f4f4;
+  }
+
+  *{box-sizing:border-box;margin:0;padding:0;}
+
+  body{
+    font-family:"Source Serif 4","Iowan Old Style","Charter",Georgia,"Times New Roman",
+      "Songti SC","Source Han Serif SC","Noto Serif CJK SC",serif;
+    background:var(--canvas);
+    color:var(--ink);
+    font-size:15px;
+    line-height:1.85;
+    -webkit-font-smoothing:antialiased;
+    padding:40px 20px 64px;
+  }
+
+  /* ── A4 sheet ── */
+  .page{
+    width:210mm;
+    min-height:297mm;
+    margin:0 auto;
+    background:var(--paper);
+    padding:22mm 20mm 18mm;
+    box-shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px rgba(0,0,0,.08);
+    position:relative;
+  }
+
+  /* ── Title block ── */
+  .masthead{ text-align:center; }
+  .eyebrow{
+    font-size:10.5px; letter-spacing:.24em; text-transform:uppercase;
+    color:var(--ink-faint); margin-bottom:18px;
+  }
+  .title{
+    font-size:25px; font-weight:700; line-height:1.45; letter-spacing:.01em;
+    text-align:center; margin-bottom:10px;
+  }
+  .title-en{
+    font-size:14px; font-style:italic; color:var(--ink-soft);
+    line-height:1.6; margin:0 auto 18px; max-width:150mm;
+  }
+  .authors{ font-size:14.5px; margin-bottom:6px; }
+  .affiliation{ font-size:12px; color:var(--ink-faint); line-height:1.7; }
+  .corr{ font-size:11.5px; color:var(--ink-faint); margin-top:10px; }
+  .masthead-rule{
+    border:0; border-top:1.4px solid var(--rule);
+    margin:22px 0 0;
+  }
+
+  /* ── Abstract ── */
+  .abstract{
+    margin:24px 10mm 8px;
+    font-size:13.5px;
+    line-height:1.9;
+    text-align:justify;
+  }
+  .abstract .lbl{ font-weight:700; letter-spacing:.08em; margin-right:.4em; }
+  .abstract.en{ font-size:12.5px; margin-top:14px; color:var(--ink-soft); }
+  .keywords{
+    margin:10px 10mm 0; font-size:12.5px; line-height:1.8; color:var(--ink-soft);
+  }
+  .keywords b{ font-weight:700; color:var(--ink); }
+
+  /* ── Sections ── */
+  h2{
+    font-size:16.5px; font-weight:700; margin:34px 0 12px; text-align:left;
+  }
+  h2 .secnum{ display:inline-block; min-width:2.1em; }
+  h3{ font-size:14.5px; font-weight:700; margin:22px 0 8px; }
+  h3 .secnum{ margin-right:.5em; }
+  p{ margin-bottom:2px; text-align:justify; text-indent:2em; }
+  p.noindent{ text-indent:0; }
+  .lead{ text-indent:0; }
+
+  /* ── Figures ── */
+  figure{ margin:22px 0 10px; page-break-inside:avoid; }
+  figure svg{ display:block; width:100%; height:auto; }
+  .figcap{
+    font-size:12.5px; text-align:center; color:var(--ink-soft);
+    margin-top:8px; line-height:1.6;
+  }
+  .figcap b{ font-weight:700; color:var(--ink); }
+
+  /* ── Interactive (screen only) ── */
+  .interactive-body{
+    border:1px solid var(--rule); background:var(--paper);
+    padding:16px 18px; font-size:13px;
+  }
+  .interactive-body input[type="range"]{ width:100%; margin:10px 0; }
+  .interactive-body .row{ display:flex; gap:10px; flex-wrap:wrap; align-items:baseline; }
+  .interactive-body .val{
+    font-variant-numeric:tabular-nums; font-weight:700;
+  }
+  @media print{ .interactive{ display:none; } }
+
+  /* ── Tables (booktabs) ── */
+  .tableblock{ margin:20px 0 10px; page-break-inside:avoid; }
+  .tabcap{
+    font-size:12.5px; text-align:center; margin-bottom:6px; color:var(--ink-soft);
+  }
+  .tabcap b{ font-weight:700; color:var(--ink); }
+  table{
+    width:100%; border-collapse:collapse;
+    border-top:1.6px solid var(--rule); border-bottom:1.6px solid var(--rule);
+    font-size:12.5px;
+  }
+  thead th{
+    font-weight:700; text-align:center; padding:6px 8px;
+    border-bottom:1px solid var(--rule); line-height:1.5;
+  }
+  td{ padding:5.5px 8px; border:0; line-height:1.6; }
+  td.l{ text-align:left; } td.c{ text-align:center; } td.r{ text-align:right; }
+  td.num{ text-align:right; font-variant-numeric:tabular-nums; }
+
+  /* ── References ── */
+  .references{ margin-top:34px; }
+  .references h2{ margin-bottom:10px; }
+  .ref{
+    font-size:11.5px; line-height:1.75; margin-bottom:5px;
+    padding-left:2.2em; text-indent:-2.2em; text-align:left; color:var(--ink-soft);
+  }
+
+  /* ── Footnote ── */
+  .footnote{
+    margin-top:36px; border-top:1px solid var(--rule-soft); padding-top:8px;
+    font-size:10.5px; line-height:1.7; color:var(--ink-faint); text-indent:0;
+  }
+  .pageno{
+    position:absolute; bottom:9mm; left:0; right:0; text-align:center;
+    font-size:11px; color:var(--ink-faint); letter-spacing:.1em;
+  }
+
+  /* ── Print ── */
+  @page{ size:A4; margin:18mm 20mm; }
+  @media print{ .page{ break-after:page; } .page:last-of-type{ break-after:auto; } }
+  @media print{
+    body{ background:#fff; padding:0; }
+    .page{ width:auto; min-height:0; margin:0; padding:0; box-shadow:none; }
+    .pageno{ display:none; }
+  }
+
+  @media (max-width:700px){
+    body{ padding:0; }
+    .page{ width:100%; padding:24px 18px 32px; box-shadow:none; }
+    .abstract,.keywords{ margin-left:0; margin-right:0; }
+    .title{ font-size:20px; }
+  }
+</style>
+</head>
+<body>
+
+
+<div class="page"><header class="masthead">
+    <div class="eyebrow">听觉信号层</div>
+    <h1 class="title">句级疑点与词级检索</h1>
+    <div class="authors">ListenFeed</div>
+    <div class="affiliation">开源听力输入流 · 静态快照与词表</div>
+    <div class="corr">docs/research/01-signal-layer</div>
+    <hr class="masthead-rule">
+  </header><div class="abstract">
+    <span class="lbl">摘要</span>听的动作先落在句上。词条状态只接受点到某一个义项的信号，评分只来自检索。单句重播、进度条回拖、揭开翻译和选择题答错累加成句级疑点；离开该句时若没有确认，疑点丢弃，不写入任何词。确认是展开原文后 12 秒内的第一次实词查词，可在 4 秒内撤销。查词把该义项的疑点设为 0.85，仍不写评分。近音挖空和听写才产生重来、困难、良好、简单四档，并交给 FSRS-6 更新稳定度。已稳定的词条不出题。库里没有第二张含该词的卡片时，仍用原句复习，答对只记困难。
+  </div><div class="keywords"><b>关键词：</b>句级疑点；确认；词条状态；FSRS-6；换载体</div><h2><span class="secnum">1</span>卡片上已经记下的动作</h2><p>精听页对当前句重播、展开原文、再揭开翻译。展开后的词可以点开词典。复合卡的练习状态记在本地，其中包括提前解锁、选择题和挖空题的对错。看过的卡片另有一条时间记录。词表把词条指到某一张卡的某一行、某一个词；这一行上每个词抄的是同一对句级起止时间。Feed 滚动只读静态快照。</p><p>因此，重播和回拖现在只能命名一句，查词和挖空题的空位才能命名一个词。进度条不能把失败分到句内的词上。</p><h2><span class="secnum">2</span>一次句级观察辨认不出哪个词</h2><h3><span class="secnum">2.1</span>观察与技能</h3><p>半衰期回归把可回忆概率写成 2 的负滞后除以半衰期次方，半衰期再写成 2 的特征加权和次方。特征里的对错次数挂在已经点名的词位标签上。知识追踪用一次对错更新一个技能的掌握概率；一步对应多个技能时，乘积、取最小或逻辑回归都是在多个技能之间分摊同一次观察，一次合取观察确定不了失败落在哪一个技能。</p><div class="pageno">— 1 —</div></div><div class="page"><p>一句里有多个实词时，重播三次只提供一个数。把这个数写成每个实词的失败，未卡住的词会被写入失败。实词指名词、副词、形容词、表达式和动词；助词、连词、叹词不进入词条状态。</p><h3><span class="secnum">2.2</span>误伤</h3><p>误伤词数是被写成失败、但学习者并没有卡在其上的实词个数。示例句「中国の真ん中と東のところは、四度から六度、寒くなります。」取其中的实词。学习者只卡在 1 个实词上，并且点中了这个词，或一个词都没点。句内均摊在 4、7、12 个实词上分别误伤 3、6、11 个。确认在这三种句长上的误伤都是 0。点错邻词时确认误伤 1 个，4 秒内撤销后回到 0。图 1 画的是点中或未点时的误伤词数。</p><figure>
+      <svg viewBox="0 0 640 280" xmlns="http://www.w3.org/2000/svg" font-family="'Times New Roman', Georgia, 'Songti SC', 'Noto Serif CJK SC', serif">
+        <rect width="640" height="280" fill="#fff"></rect>
+        <line x1="78" y1="220" x2="600" y2="220" stroke="#111"></line>
+        <line x1="78" y1="28" x2="78" y2="220" stroke="#111"></line>
+        <g stroke="#999" stroke-width=".7" stroke-dasharray="3 4">
+          <line x1="78" y1="156" x2="600" y2="156"></line>
+          <line x1="78" y1="92" x2="600" y2="92"></line>
+        </g>
+        <g font-size="10" fill="#333" text-anchor="end">
+          <text x="70" y="224">0</text>
+          <text x="70" y="160">4</text>
+          <text x="70" y="96">8</text>
+          <text x="70" y="36">12</text>
+        </g>
+        <text x="22" y="124" font-size="11" fill="#333" transform="rotate(-90 22 124)" text-anchor="middle">误伤词数（个）</text>
+        <rect x="150" y="172" width="36" height="48" fill="#666"></rect>
+        <rect x="194" y="216" width="36" height="4" fill="#fff" stroke="#111" stroke-width="1.2"></rect>
+        <rect x="310" y="124" width="36" height="96" fill="#666"></rect>
+        <rect x="354" y="216" width="36" height="4" fill="#fff" stroke="#111" stroke-width="1.2"></rect>
+        <rect x="470" y="44" width="36" height="176" fill="#666"></rect>
+        <rect x="514" y="216" width="36" height="4" fill="#fff" stroke="#111" stroke-width="1.2"></rect>
+        <g font-size="10.5" fill="#111" text-anchor="middle">
+          <text x="168" y="166">3</text>
+          <text x="212" y="210">0</text>
+          <text x="328" y="118">6</text>
+          <text x="372" y="210">0</text>
+          <text x="488" y="38">11</text>
+          <text x="532" y="210">0</text>
+        </g>
+        <g font-size="11" fill="#333" text-anchor="middle">
+          <text x="190" y="242">4 个实词</text>
+          <text x="350" y="242">7 个实词</text>
+          <text x="510" y="242">12 个实词</text>
+        </g>
+        <text x="350" y="268" font-size="11" fill="#333" text-anchor="middle">句内实词数</text>
+        <rect x="430" y="12" width="12" height="12" fill="#666"></rect>
+        <text x="448" y="22" font-size="10" fill="#333">均摊</text>
+        <rect x="500" y="12" width="12" height="12" fill="#fff" stroke="#111"></rect>
+        <text x="518" y="22" font-size="10" fill="#333">确认</text>
+      </svg>
+      <div class="figcap"><b>图 1</b>　点中卡壳词或未点词时的误伤词数</div>
+    </figure><h2><span class="secnum">3</span>确认</h2><p>句级疑点等于 min(1, 0.35×max(0, 重播次数−1) + 0.25×回拖次数 + 0.15×揭开翻译 + 0.35×题目答错)。同一句的重播间隔达到 700 毫秒才另计一次。回拖要落在当前句的时间窗内、向后至少 400 毫秒，并且间隔达到 1200 毫秒。页面不可见时不计。</p><p>疑点达到 0.35 后，学习者点「听懂了」，原文按现有切词展开。此后 12 秒内第一次点开的实词记为确认，该义项疑点设为 0.85，词典照常打开，4 秒内可以撤销。没点词就进入下一句时，句级疑点丢弃。图 2 的上半段停在确认，下半段的评分只从检索进入稳定度。</p><div class="pageno">— 2 —</div></div><div class="page"><figure>
+      <svg viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg" font-family="'Times New Roman', Georgia, 'Songti SC', 'Noto Serif CJK SC', serif">
+        <rect width="640" height="300" fill="#fff"></rect>
+        <defs>
+          <marker id="mkSig" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0 0 L10 5 L0 10 z" fill="#111"></path>
+          </marker>
+        </defs>
+        <rect x="190" y="14" width="260" height="34" fill="#fff" stroke="#111"></rect>
+        <text x="320" y="36" text-anchor="middle" font-size="12">句级信号</text>
+        <path d="M320 48 L320 66" stroke="#111" stroke-width="1" marker-end="url(#mkSig)"></path>
+        <rect x="170" y="68" width="300" height="34" fill="#f4f4f4" stroke="#111"></rect>
+        <text x="320" y="90" text-anchor="middle" font-size="12">句级疑点</text>
+        <path d="M320 102 L320 118 L150 118 L150 136" stroke="#111" stroke-width="1" fill="none" marker-end="url(#mkSig)"></path>
+        <path d="M320 118 L490 118 L490 136" stroke="#111" stroke-width="1" fill="none" marker-end="url(#mkSig)"></path>
+        <rect x="46" y="138" width="208" height="40" fill="#fff" stroke="#111" stroke-dasharray="4 3"></rect>
+        <text x="150" y="163" text-anchor="middle" font-size="12">未点词则丢弃</text>
+        <rect x="386" y="138" width="208" height="40" fill="#fff" stroke="#111" stroke-width="1.3"></rect>
+        <text x="490" y="163" text-anchor="middle" font-size="12">点实词则确认</text>
+        <path d="M490 178 L490 198" stroke="#111" stroke-width="1" marker-end="url(#mkSig)"></path>
+        <rect x="386" y="200" width="208" height="36" fill="#f4f4f4" stroke="#111"></rect>
+        <text x="490" y="223" text-anchor="middle" font-size="12">疑点 0.85，不评分</text>
+        <rect x="36" y="256" width="150" height="32" fill="#fff" stroke="#111"></rect>
+        <text x="111" y="276" text-anchor="middle" font-size="12">检索</text>
+        <path d="M186 272 L214 272" stroke="#111" stroke-width="1" marker-end="url(#mkSig)"></path>
+        <rect x="216" y="256" width="150" height="32" fill="#fff" stroke="#111"></rect>
+        <text x="291" y="276" text-anchor="middle" font-size="12">评分</text>
+        <path d="M366 272 L394 272" stroke="#111" stroke-width="1" marker-end="url(#mkSig)"></path>
+        <rect x="396" y="256" width="208" height="32" fill="#f4f4f4" stroke="#111"></rect>
+        <text x="500" y="276" text-anchor="middle" font-size="12">稳定度</text>
+      </svg>
+      <div class="figcap"><b>图 2</b>　句级疑点、确认与检索</div>
+    </figure><p>屏幕上可改重播次数、点一个实词，并改这个词已有的稳定度。检索结果分未检索、答对、答错。演算按换载体且首次作答：答错为重来；答对且稳定度达到 21 天为简单；其余答对为良好；没有确认则不评分。下一张含该词的卡片在确认后出题。</p><figure class="interactive">
+      <div class="interactive-body">
+        <div class="row"><span>重播次数</span><span class="val" id="sig-replay-val">2</span></div>
+        <input id="sig-replay" type="range" min="0" max="5" step="1" value="2">
+        <div class="row"><span>被点词已有稳定度</span><span class="val" id="sig-stab-val">4 天</span></div>
+        <input id="sig-stab" type="range" min="0" max="60" step="1" value="4">
+        <div class="row" id="sig-words">
+          <button type="button" data-word="中国" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">中国</button>
+          <button type="button" data-word="真ん中" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">真ん中</button>
+          <button type="button" data-word="東" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">東</button>
+          <button type="button" data-word="ところ" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">ところ</button>
+          <button type="button" data-word="四度" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">四度</button>
+          <button type="button" data-word="六度" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">六度</button>
+          <button type="button" data-word="寒く" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">寒く</button>
+        </div>
+        <div class="row" id="sig-outs">
+          <button type="button" data-out="none" style="font-weight: 700; border: 1px solid rgb(17, 17, 17); background: rgb(244, 244, 244); padding: 2px 8px; font-family: inherit;">未检索</button>
+          <button type="button" data-out="hit" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">答对</button>
+          <button type="button" data-out="miss" style="font-weight: 400; border: 1px solid rgb(153, 153, 153); background: rgb(255, 255, 255); padding: 2px 8px; font-family: inherit;">答错</button>
+        </div>
+        <div>句级疑点 <span class="val" id="sig-sent">0.35</span>　确认词 <span class="val" id="sig-word">无</span></div>
+        <div>均摊疑点 <span class="val" id="sig-smear">中国 0.35　真ん中 0.35　東 0.35　ところ 0.35　四度 0.35　六度 0.35　寒く 0.35</span></div>
+        <div>确认疑点 <span class="val" id="sig-weights">中国 0.00　真ん中 0.00　東 0.00　ところ 0.00　四度 0.00　六度 0.00　寒く 0.00</span></div>
+        <div>评分 <span class="val" id="sig-grade">不评分</span>　下一卡 <span class="val" id="sig-prompt">不出题</span></div>
+      </div>
+      <div class="figcap"><b>图 3</b>　重播、查词与稳定度下的疑点和评分</div>
+    </figure><div class="pageno">— 3 —</div></div><div class="page"><h2><span class="secnum">4</span>信号裁决</h2><p>表 1 的「写入」是该信号进入词条状态的方式。改造过的信号仍可采集，但只写到表中那一格。查词在同一词条、同一卡上 30 秒记一次。泛听划走指停留短于 1.2 秒，或离开时进度低于 0.15。泛听完播指进度达到 0.85，且这张卡上没有达到 0.35 的句级疑点；它只给已经存在的实词词条增加一次暴露，同一词条同一卡 12 小时内一次，疑点减少 0.05。</p><div class="tableblock">
+      <div class="tabcap"><b>表 1</b>　信号的裁决与写入</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">信号</th>
+            <th>裁决</th>
+            <th style="text-align:left">写入</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="l">单句重播</td><td class="c">改造</td><td class="l">句级疑点。不创建词条，不写评分</td></tr>
+          <tr><td class="l">查词点击</td><td class="c">改造</td><td class="l">实词疑点 0.85。不写评分</td></tr>
+          <tr><td class="l">揭开翻译</td><td class="c">改造</td><td class="l">句级疑点加 0.15</td></tr>
+          <tr><td class="l">提前解锁</td><td class="c">改造</td><td class="l">只留在练习状态</td></tr>
+          <tr><td class="l">近音挖空</td><td class="c">保留</td><td class="l">实词上的检索</td></tr>
+          <tr><td class="l">听写</td><td class="c">改造</td><td class="l">换载体阶段的检索。空答丢弃</td></tr>
+          <tr><td class="l">进度条回拖</td><td class="c">改造</td><td class="l">句级疑点。时间戳不指向词</td></tr>
+          <tr><td class="l">泛听划走</td><td class="c">改造</td><td class="l">跳过。不写词条</td></tr>
+          <tr><td class="l">泛听完播</td><td class="c">改造</td><td class="l">已有词条的暴露。不写评分</td></tr>
+          <tr><td class="l">句内均摊</td><td class="c">砍掉</td><td class="l">不写入</td></tr>
+          <tr><td class="l">选择题答错</td><td class="c">改造</td><td class="l">把该句的题目答错记为 1</td></tr>
+          <tr><td class="l">挖空题空位</td><td class="c">改造</td><td class="l">答案只等于一个实词时成为检索</td></tr>
+        </tbody>
+      </table>
+    </div><h2><span class="secnum">5</span>出题</h2><p>是否出题在本地决定：快照里的切词和干扰项，加上本地词条状态。滚动不查询数据库。干扰项是发布时写进词条的 2 到 4 个近音表面；快照里没有干扰项的词不出近音挖空。</p><p>当前句已经播完一次，且这个实词已有词条状态时才可能出题。本本地日对该义项尚未出过题，并且本次打开以来出题少于 8 次。阶段为学习或重新学习，或疑点达到 0.55，或已经到期且稳定度小于 21 天。阶段为复习、稳定度达到 21 天、疑点低于 0.4 且未到期的词条不出题。第一次遇见、还没有词条状态的词也不出题。</p><div class="pageno">— 4 —</div></div><div class="page"><h2><span class="secnum">6</span>评分与换载体</h2><p>评分使用 FSRS-6 的默认 21 个权重，可提取性目标 0.9。同日复习走短期稳定度，经过的整天数为 0。稳定度、难度、到期时间和阶段取调度器的下一次状态。同一词条 20 分钟内只保留第一次评分。表 2 是检索结果到评分的映射。听写的空答和挖空的跳过都不在表内。</p><div class="tableblock">
+      <div class="tabcap"><b>表 2</b>　检索结果到评分</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">检索结果</th>
+            <th>载体</th>
+            <th>评分</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="l">答错</td><td class="c">任意</td><td class="c">重来</td></tr>
+          <tr><td class="l">答对</td><td class="c">同载体</td><td class="c">困难</td></tr>
+          <tr><td class="l">答对，且出题前重播过该题</td><td class="c">换载体</td><td class="c">困难</td></tr>
+          <tr><td class="l">答对，首次作答，稳定度 ≥ 21 天</td><td class="c">换载体</td><td class="c">简单</td></tr>
+          <tr><td class="l">其余答对</td><td class="c">换载体</td><td class="c">良好</td></tr>
+        </tbody>
+      </table>
+    </div><p>换载体在打开到期词时选片，不在滚动时选片。顺序是：同一词条同一义项，去掉上一张卡，优先不同表面并且带句级时间的出现，在最新的 8 条里随机 1 条。没有别的表面时放宽表面。只剩同一张卡的另一行时记为同载体。只剩同一行时不插入新卡，这张快照再出现可以出题，答对封顶为困难。没有带句级时间的出现时不安排换载体。</p><h2><span class="secnum">7</span>落地范围</h2><p>最小可用只在客户端记下句级疑点和确认，现有挖空题在答案唯一对应一个实词时写入评分。词条同步再增加证据表和词条状态表，快照开始带干扰项，出题仍由本地判定。换载体沿用现有的出现接口，听写只对打开了听写的学习者出现。</p><div class="references">
+    <h2><span class="secnum">8</span>参考文献</h2>
+    <div class="ref">[1] Settles, B., &amp; Meeder, B. (2016). A trainable spaced repetition model for language learning. Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers), 1848–1858.</div>
+    <div class="ref">[2] Corbett, A. T., &amp; Anderson, J. R. (1995). Knowledge tracing: Modeling the acquisition of procedural knowledge. User Modeling and User-Adapted Interaction, 4(4), 253–278.</div>
+    <div class="ref">[3] Xu, Y., &amp; Mostow, J. A unified 5-dimensional framework for student models. CEUR Workshop Proceedings, Vol-1183.</div>
+    <div class="ref">[4] open-spaced-repetition. (2025). The Algorithm (FSRS-6). https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-Algorithm</div>
+    <div class="ref">[5] open-spaced-repetition. FSRS-6. ts-fsrs. https://open-spaced-repetition.github.io/ts-fsrs/guide/model/fsrs-6</div>
+  </div><div class="pageno">— 5 —</div></div><div class="page"><p class="footnote">图 1 的误伤词数是示例句上的推演。句级疑点的四个系数是归约的初始常数。</p><div class="pageno">— 6 —</div></div><script>
+(function () {
+  var words = ["中国", "真ん中", "東", "ところ", "四度", "六度", "寒く"];
+  var replay = document.getElementById("sig-replay");
+  var stab = document.getElementById("sig-stab");
+  if (!replay || !stab) return;
+  var picked = null;
+  var outcome = "none";
+  function paint(sel, attr, cur) {
+    document.querySelectorAll(sel).forEach(function (b) {
+      var on = b.getAttribute(attr) === cur;
+      b.style.fontWeight = on ? "700" : "400";
+      b.style.border = "1px solid " + (on ? "#111" : "#999");
+      b.style.background = on ? "#f4f4f4" : "#fff";
+      b.style.padding = "2px 8px";
+      b.style.fontFamily = "inherit";
+    });
+  }
+  function render() {
+    var r = +replay.value;
+    var s = +stab.value;
+    var sus = Math.min(1, 0.35 * Math.max(0, r - 1));
+    var armed = sus >= 0.35 && !!picked;
+    document.getElementById("sig-replay-val").textContent = String(r);
+    document.getElementById("sig-stab-val").textContent = s + " 天";
+    document.getElementById("sig-sent").textContent = sus.toFixed(2);
+    document.getElementById("sig-word").textContent = armed ? picked + " 0.85" : "无";
+    document.getElementById("sig-smear").textContent = words.map(function (w) {
+      return w + " " + (sus > 0 ? sus.toFixed(2) : "0.00");
+    }).join("　");
+    document.getElementById("sig-weights").textContent = words.map(function (w) {
+      return w + " " + (armed && w === picked ? "0.85" : "0.00");
+    }).join("　");
+    var grade = "不评分";
+    if (armed && outcome === "miss") grade = "重来";
+    else if (armed && outcome === "hit" && s >= 21) grade = "简单";
+    else if (armed && outcome === "hit") grade = "良好";
+    document.getElementById("sig-grade").textContent = grade;
+    var prompt = armed && (0.85 >= 0.55 || s < 21);
+    document.getElementById("sig-prompt").textContent = prompt ? "出题" : "不出题";
+  }
+  replay.oninput = render;
+  stab.oninput = render;
+  document.querySelectorAll("[data-word]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var w = btn.getAttribute("data-word");
+      picked = picked === w ? null : w;
+      paint("[data-word]", "data-word", picked);
+      render();
+    });
+  });
+  document.querySelectorAll("[data-out]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      outcome = btn.getAttribute("data-out");
+      paint("[data-out]", "data-out", outcome);
+      render();
+    });
+  });
+  paint("[data-word]", "data-word", picked);
+  paint("[data-out]", "data-out", outcome);
+  render();
+})();
+</script>
+</body></html>
