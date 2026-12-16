@@ -4,6 +4,7 @@
   --muted: #9a9a9a;
   --line: #e8e8e8;
   --ok: #15803d;
+  --bad: #dc2626;
 }
 
 * {
@@ -2030,6 +2031,8 @@ textarea.practice-input {
   field-sizing: content;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  outline: none;
+  box-shadow: none;
 }
 
 .practice-reveal {
@@ -2045,24 +2048,31 @@ textarea.practice-input {
 }
 
 .practice-input:focus,
+.practice-input:focus-visible,
 .pool-drawer-search:focus {
   outline: none;
+  box-shadow: none;
   border-bottom-color: var(--ink);
 }
 
 .practice-input.hit,
 .practice-input.hit:focus,
+.practice-input.hit:focus-visible,
 .practice-reveal.hit {
-  color: var(--ok);
-  border-bottom-color: var(--ok);
+  color: var(--muted);
+  border-bottom-color: var(--line);
+  outline: none;
+  box-shadow: none;
 }
 
 .practice-input.miss,
-.practice-input.miss:focus {
-  border-bottom-style: dashed;
-  border-bottom-color: var(--ink);
+.practice-input.miss:focus,
+.practice-input.miss:focus-visible {
+  border-bottom-style: solid;
+  border-bottom-color: var(--line);
   color: var(--muted);
-  animation: practice-shake 0.32s ease;
+  outline: none;
+  box-shadow: none;
 }
 
 .practice-input::placeholder,
@@ -2082,16 +2092,16 @@ textarea.practice-input {
 }
 
 .practice-diff li.hit {
-  color: var(--ok);
-  border-bottom: 1px solid var(--ok);
+  color: var(--muted);
+  border-bottom: 1px solid var(--muted);
 }
 
 .practice-diff li.miss {
   padding: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--muted);
-  border-bottom: 1px dashed var(--ink);
+  color: var(--bad);
+  border-bottom: 1px solid var(--bad);
 }
 
 .practice-rec {
@@ -2326,7 +2336,6 @@ textarea.practice-input {
 .practice-chip:focus-visible,
 .practice-tile:focus-visible,
 .practice-choice:focus-visible,
-.practice-input:focus-visible,
 .mini-action:focus-visible,
 .pool-bar button:focus-visible,
 .pool-drawer-item:focus-visible,
@@ -2361,7 +2370,6 @@ textarea.practice-input {
 @media (prefers-reduced-motion: reduce) {
   .practice-tray.miss,
   .practice-block.miss,
-  .practice-input.miss,
   .practice-rec,
   .pool-drawer,
   .pool-drawer-scrim {

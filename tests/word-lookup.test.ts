@@ -13,6 +13,7 @@ import {
   resolveExternalDictionary,
   resolveFormChainLabel,
   resolveFormLabel,
+  sentenceReadingForToken,
   resolvePosLabel,
   type GlossaryEntry,
   type GlossaryMap,
@@ -520,4 +521,91 @@ test("formChain validates cleanly in upsert_card and formats localized chain lab
     ],
   });
   assert.equal(emptyChain.ok, false);
+});
+
+test("token reading accepts kana for this sentence and rejects other scripts", () => {
+  const ok = parseToolCall("upsert_card", {
+    externalId: "jp-reading-1",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    features: { language: "ja" },
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      tanaka: { lemma: "田中", reading: "たなか", pos: "noun", senses: [{ en: "Tanaka" }] },
+    },
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: "田中です。",
+        tokens: [
+          { text: "田中", ref: "tanaka", reading: "たなか" },
+          { text: "です" },
+          { text: "。" },
+        ],
+      },
+    ],
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok && ok.tool.name === "upsert_card") {
+    assert.equal(ok.tool.transcript[0].tokens?.[0].reading, "たなか");
+  }
+
+  const kanjiReading = parseToolCall("upsert_card", {
+    externalId: "jp-reading-kanji",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: "田中",
+        tokens: [{ text: "田中", reading: "田中" }],
+      },
+    ],
+  });
+  assert.equal(kanjiReading.ok, false);
+  if (!kanjiReading.ok) assert.match(kanjiReading.error.message, /hiragana or katakana/);
+});
+
+test("sentenceReadingForToken uses the glossary reading of this form", () => {
+  assert.equal(
+    sentenceReadingForToken({ text: "戸隠" }, { lemma: "戸隠", reading: "とがくし", pos: "noun" }),
+    "とがくし",
+  );
+  assert.equal(
+    sentenceReadingForToken(
+      { text: "育った", formId: "ta" },
+      { lemma: "育つ", reading: "そだつ", pos: "v5t" },
+    ),
+    "そだった",
+  );
+  assert.equal(
+    sentenceReadingForToken(
+      { text: "言われて", formChain: ["passive", "te"] },
+      { lemma: "言う", reading: "いう", pos: "v5u" },
+    ),
+    "いわれて",
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "寒く", formId: "ku" }, { lemma: "寒い", reading: "さむい", pos: "adj-i" }),
+    "さむく",
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "します", formId: "masu" }, { lemma: "する", reading: "する", pos: "vs" }),
+    undefined,
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "いえ", formId: "dict" }, { lemma: "言う", reading: "いう", pos: "v5u" }),
+    undefined,
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "所" }, { lemma: "ところ", reading: "ところ", pos: "noun" }),
+    undefined,
+  );
 });

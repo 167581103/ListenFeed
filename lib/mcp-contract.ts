@@ -252,7 +252,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "upsert_card",
       description:
-        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering.",
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. On each transcript token whose spelling differs from its pronunciation in this sentence, set reading to that hiragana or katakana pronunciation.",
       inputSchema: {
         type: "object",
         required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
@@ -282,6 +282,11 @@ export function toolCatalog(): unknown[] {
                     properties: {
                       text: { type: "string" },
                       ref: { type: "string" },
+                      reading: {
+                        type: "string",
+                        description:
+                          "Hiragana or katakana pronunciation of this token in this sentence. Dictation accepts the token text or this reading. Omit when the token text is already the accepted spelling.",
+                      },
                       clickable: { type: "boolean" },
                       formId: { type: "string", enum: [...FORM_IDS] },
                       formChain: {

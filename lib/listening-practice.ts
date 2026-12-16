@@ -84,7 +84,8 @@ export function buildDictationBlocks(
   glossary?: GlossaryMap,
   language?: string,
 ): DictationBlock[] {
-  const { pieces } = collectWordPieces(rejoinInternalConnectors(dictationLexAtoms(segment, language, glossary)));
+  void glossary;
+  const { pieces } = collectWordPieces(rejoinInternalConnectors(dictationLexAtoms(segment, language)));
   return pieces
     .filter((piece) => piece.text !== "")
     .map((piece, index) => {
@@ -119,18 +120,18 @@ export function checkDictation(
   glossary?: GlossaryMap,
   language?: string,
 ): DictationCheckResult {
+  void glossary;
   const line = segment.line ?? "";
   const normalizedInput = normalizeLoose(input);
   const normalizedExpected = normalizeLoose(line);
   const inputCompact = normalizedInput.replace(/ /g, "");
   const expectedCompact = normalizedExpected.replace(/ /g, "");
   const lineHasSpaces = /\s/u.test(line.normalize("NFKC"));
-  const expanded = kanaExpandedLine(line, segment.tokens, glossary);
-  const expandedCompact = expanded == null ? null : normalizeLoose(expanded).replace(/ /g, "");
   const directOk = lineHasSpaces ? normalizedInput === normalizedExpected : inputCompact === expectedCompact;
-  const kanaOk = expandedCompact != null && expandedCompact !== expectedCompact && inputCompact === expandedCompact;
-  const ok = directOk || kanaOk || (expandedCompact != null && inputCompact === expandedCompact && inputCompact === expectedCompact);
-  const chunks = dictationChunks(segment, glossary, language);
+  const chunks = dictationChunks(segment, language);
+  const scanned = alignCompact(chunks, inputCompact);
+  const consumed = chunks.length > 0 && scanned.rest === "" && scanned.matched.every((word) => word.matched);
+  const ok = lineHasSpaces ? directOk : directOk || consumed;
   if (ok) {
     return {
       ok: true,
@@ -139,9 +140,7 @@ export function checkDictation(
       matchedWords: chunks.map((chunk) => ({ text: chunk.text, matched: true })),
     };
   }
-  const matchedWords = lineHasSpaces
-    ? alignSpaced(chunks, normalizedInput)
-    : alignCompact(chunks, inputCompact);
+  const matchedWords = lineHasSpaces ? alignSpaced(chunks, normalizedInput) : scanned.matched;
   return { ok: false, normalizedInput, normalizedExpected, matchedWords };
 }
 
@@ -478,12 +477,11 @@ type WordPiece = {
 function buildPracticeChunks(
   segment: Pick<ListeningSegment, "line" | "tokens">,
   language: string | undefined,
-  glossary?: GlossaryMap,
 ): { chunks: WordPiece[]; layout: TileLayoutPart[]; punctuationSuffix: string } {
   const line = segment.line ?? "";
   const atoms =
     segment.tokens && segment.tokens.length > 0
-      ? lexAtomsFromTokens(segment.tokens, glossary)
+      ? lexAtomsFromTokens(segment.tokens)
       : lexAtomsFromLine(line, language);
   const { pieces, trailing } = collectWordPieces(rejoinInternalConnectors(atoms));
   const chunks = chunkWordPieces(pieces);
@@ -496,14 +494,13 @@ function buildPracticeChunks(
   return { chunks, layout, punctuationSuffix: trailing };
 }
 
-function lexAtomsFromTokens(tokens: Pick<TextToken, "text" | "ref">[], glossary?: GlossaryMap): LexAtom[] {
+function lexAtomsFromTokens(tokens: Pick<TextToken, "text" | "reading">[]): LexAtom[] {
   const atoms: LexAtom[] = [];
   for (const token of tokens) {
     if (!token.text) continue;
     const parts = splitLexical(token.text);
     const words = parts.filter((part) => part.kind === "word");
-    const rawReading = token.ref ? glossary?.[token.ref]?.reading : undefined;
-    const reading = words.length === 1 && rawReading ? coreText(rawReading) : "";
+    const reading = words.length === 1 && token.reading ? coreText(token.reading) : "";
     for (const part of parts) {
       if (part.kind === "word" && reading) atoms.push({ kind: "word", text: part.text, reading });
       else atoms.push({ kind: part.kind, text: part.text });
@@ -525,13 +522,12 @@ function lexAtomsFromLine(line: string, language: string | undefined): LexAtom[]
 function dictationLexAtoms(
   segment: Pick<ListeningSegment, "line" | "tokens">,
   language: string | undefined,
-  glossary?: GlossaryMap,
 ): LexAtom[] {
   if (segment.tokens && segment.tokens.length > 0) {
     const atoms: LexAtom[] = [];
     for (const token of segment.tokens) {
       if (!token.text) continue;
-      if (token.ref) atoms.push(...lexAtomsFromTokens([token], glossary));
+      if (token.ref || token.reading) atoms.push(...lexAtomsFromTokens([token]));
       else atoms.push(...lexAtomsFromLine(token.text, language));
     }
     return atoms;
@@ -855,7 +851,6 @@ type DictationChunk = { text: string; forms: string[] };
 
 function dictationChunks(
   segment: Pick<ListeningSegment, "line" | "tokens">,
-  glossary: GlossaryMap | undefined,
   language: string | undefined,
 ): DictationChunk[] {
   if (segment.tokens && segment.tokens.length > 0) {
@@ -863,35 +858,12 @@ function dictationChunks(
       const text = coreText(token.text);
       if (!text) return [];
       const forms = [normalizeCompact(text)];
-      const reading = token.ref ? glossary?.[token.ref]?.reading : undefined;
-      if (reading) forms.push(normalizeCompact(reading));
+      const reading = token.reading ? normalizeCompact(token.reading) : "";
+      if (reading) forms.push(reading);
       return [{ text, forms: [...new Set(forms.filter((form) => form !== ""))] }];
     });
   }
   return wordCores(segment, language).map((text) => ({ text, forms: [normalizeCompact(text)] }));
-}
-
-function kanaExpandedLine(line: string, tokens: TextToken[] | undefined, glossary: GlossaryMap | undefined): string | null {
-  if (!tokens || tokens.length === 0 || !glossary) return null;
-  const replaced = tokens.some((token) => {
-    const reading = token.ref ? glossary[token.ref]?.reading : undefined;
-    return Boolean(reading && reading !== token.text);
-  });
-  if (!replaced) return null;
-  const concatenated = tokens.map((token) => token.text).join("");
-  if (concatenated === line) {
-    return tokens.map((token) => (token.ref && glossary[token.ref]?.reading) || token.text).join("");
-  }
-  let cursor = 0;
-  let expanded = "";
-  for (const token of tokens) {
-    const at = line.indexOf(token.text, cursor);
-    if (at < 0) return null;
-    expanded += line.slice(cursor, at);
-    expanded += (token.ref && glossary[token.ref]?.reading) || token.text;
-    cursor = at + token.text.length;
-  }
-  return expanded + line.slice(cursor);
 }
 
 function alignSpaced(chunks: DictationChunk[], normalizedInput: string): Array<{ text: string; matched: boolean }> {
@@ -902,12 +874,15 @@ function alignSpaced(chunks: DictationChunk[], normalizedInput: string): Array<{
   }));
 }
 
-function alignCompact(chunks: DictationChunk[], inputCompact: string): Array<{ text: string; matched: boolean }> {
+function alignCompact(
+  chunks: DictationChunk[],
+  inputCompact: string,
+): { matched: Array<{ text: string; matched: boolean }>; rest: string } {
   let rest = inputCompact;
   const matched: Array<{ text: string; matched: boolean }> = [];
   for (let index = 0; index < chunks.length; index += 1) {
     const forms = chunks[index].forms.filter((form) => form !== "");
-    const hit = forms.find((form) => rest.startsWith(form));
+    const hit = forms.filter((form) => rest.startsWith(form)).sort((a, b) => b.length - a.length)[0];
     if (hit) {
       matched.push({ text: chunks[index].text, matched: true });
       rest = rest.slice(hit.length);
@@ -917,7 +892,7 @@ function alignCompact(chunks: DictationChunk[], inputCompact: string): Array<{ t
     const skip = nextAnchor(chunks, index + 1, rest);
     if (skip > 0) rest = rest.slice(skip);
   }
-  return matched;
+  return { matched, rest };
 }
 
 function nextAnchor(chunks: DictationChunk[], start: number, rest: string): number {

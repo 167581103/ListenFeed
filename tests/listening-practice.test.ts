@@ -268,10 +268,10 @@ test("dictation accepts normalized English and Japanese kana readings", () => {
   const japanese = segment({
     line: "今日はいい天気です",
     tokens: [
-      { text: "今日", ref: "kyou" },
+      { text: "今日", ref: "kyou", reading: "きょう" },
       { text: "は" },
       { text: "いい", ref: "ii" },
-      { text: "天気", ref: "tenki" },
+      { text: "天気", ref: "tenki", reading: "てんき" },
       { text: "です" },
     ],
   });
@@ -279,6 +279,14 @@ test("dictation accepts normalized English and Japanese kana readings", () => {
   assert.equal(kana.ok, true);
   assert.equal(kana.normalizedInput, "きょうはいいてんきです");
   assert.equal(kana.matchedWords.every((word) => word.matched), true);
+
+  const mixed = checkDictation("きょうはいい天気です", japanese, glossary, "ja");
+  assert.equal(mixed.ok, true);
+  const otherReading = checkDictation("こんにちはいいてんきです", japanese, glossary, "ja");
+  assert.equal(otherReading.ok, false);
+  assert.equal(otherReading.matchedWords.find((word) => word.text === "今日")?.matched, false);
+  const trailing = checkDictation("きょうはいいてんきですよ", japanese, glossary, "ja");
+  assert.equal(trailing.ok, false);
 
   const partial = checkDictation("きょうはわるいてんきです", japanese, glossary, "ja");
   assert.equal(partial.ok, false);
@@ -289,6 +297,41 @@ test("dictation accepts normalized English and Japanese kana readings", () => {
 
   const katakana = checkDictation("こーひー", segment({ line: "コーヒー" }), undefined, "ja");
   assert.equal(katakana.ok, true);
+
+  const lemmaOnly = segment({
+    line: "寒くなります",
+    tokens: [
+      { text: "寒く", ref: "samui" },
+      { text: "なります", ref: "naru" },
+    ],
+  });
+  const lemmaGlossary: GlossaryMap = {
+    samui: { lemma: "寒い", reading: "さむい", pos: "adj-i", senses: ["cold"] },
+    naru: { lemma: "なる", reading: "なる", pos: "v5r", senses: ["become"] },
+  };
+  assert.equal(checkDictation("さむいなります", lemmaOnly, lemmaGlossary, "ja").ok, false);
+  const pronounced = segment({
+    line: "寒くなります",
+    tokens: [
+      { text: "寒く", ref: "samui", reading: "さむく" },
+      { text: "なります", ref: "naru", reading: "なります" },
+    ],
+  });
+  assert.equal(checkDictation("さむくなります", pronounced, lemmaGlossary, "ja").ok, true);
+  assert.equal(checkDictation("寒くなります", pronounced, lemmaGlossary, "ja").ok, true);
+  assert.equal(checkDictation("さむいなります", pronounced, lemmaGlossary, "ja").ok, false);
+
+  const name = segment({
+    line: "田中です",
+    tokens: [
+      { text: "田中", reading: "たなか" },
+      { text: "です" },
+    ],
+  });
+  assert.equal(checkDictation("田中です", name, undefined, "ja").ok, true);
+  assert.equal(checkDictation("たなかです", name, undefined, "ja").ok, true);
+  assert.equal(checkDictation("タナカです", name, undefined, "ja").ok, true);
+  assert.equal(checkDictation("たちゅうです", name, undefined, "ja").ok, false);
 });
 
 test("dictation blocks keep function words separate and grade each block", () => {
@@ -325,10 +368,10 @@ test("dictation blocks keep function words separate and grade each block", () =>
   const japanese = segment({
     line: "今日はいい天気です",
     tokens: [
-      { text: "今日", ref: "kyou" },
+      { text: "今日", ref: "kyou", reading: "きょう" },
       { text: "は" },
       { text: "いい", ref: "ii" },
-      { text: "天気", ref: "tenki" },
+      { text: "天気", ref: "tenki", reading: "てんき" },
       { text: "です" },
     ],
   });
@@ -339,7 +382,7 @@ test("dictation blocks keep function words separate and grade each block", () =>
   );
   assert.deepEqual(
     japaneseBlocks.map((block) => block.kanaExpected),
-    ["きょう", undefined, "いい", "てんき", undefined],
+    ["きょう", undefined, undefined, "てんき", undefined],
   );
   assert.equal(checkDictationBlocks(["今日", "は", "いい", "天気", "です"], japaneseBlocks).ok, true);
   assert.equal(checkDictationBlocks(["きょう", "は", "イイ", "てんき", "デス"], japaneseBlocks).ok, true);

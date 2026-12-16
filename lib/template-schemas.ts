@@ -99,7 +99,7 @@ export function templateCatalog(): unknown {
     },
     wordLookup: {
       description:
-        "Optional mechanical word-lookup annotations. Provide card-level `glossary` (one entry per lemma, dictionary-style `senses` without conversational commentary) and per-line `tokens` whose `text` concatenates exactly to `line` / `blocks[].text`. Conjugation strips are computed deterministically from `lemma` + `pos` with `token.formId` highlighted first; `token.senseIndex` promotes the context-matching sense to position 1.",
+        "Optional mechanical word-lookup annotations. Provide card-level `glossary` (one entry per lemma, dictionary-style `senses` without conversational commentary) and per-line `tokens` whose `text` concatenates exactly to `line` / `blocks[].text`. `glossary.reading` is the dictionary-form reading of the lemma. `token.reading` is the hiragana or katakana pronunciation of that token in this sentence; dictation accepts the token text or this reading. Omit `token.reading` when the token text is already the accepted spelling. Conjugation strips are computed deterministically from `lemma` + `pos` with `token.formId` highlighted first; `token.senseIndex` promotes the context-matching sense to position 1.",
       posCodes: [...POS_CODES],
       formIds: [...FORM_IDS],
     },

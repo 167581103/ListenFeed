@@ -100,6 +100,8 @@ export type FormOverride = {
 export type TextToken = {
   text: string;
   ref?: string;
+  /** Hiragana or katakana pronunciation of this token in this sentence. */
+  reading?: string;
   clickable?: boolean;
   formId?: FormId;
   /** Ordered pure inflection chain for compound forms, e.g. ["passive", "te"] for 言われて. */
@@ -702,6 +704,11 @@ export function normalizeGlossary(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+function isKanaReading(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed !== "" && /^[\u3040-\u30ff]+$/u.test(trimmed);
+}
+
 export function normalizeTokens(
   value: unknown,
   lineText: string,
@@ -739,6 +746,16 @@ export function normalizeTokens(
         tokenFailed = true;
       } else {
         ref = row.ref.trim();
+      }
+    }
+
+    let reading: string | undefined;
+    if (row.reading != null) {
+      if (typeof row.reading !== "string" || !isKanaReading(row.reading)) {
+        errors.push({ path: `${tokenPath}.reading`, message: "reading must be hiragana or katakana" });
+        tokenFailed = true;
+      } else {
+        reading = row.reading.trim();
       }
     }
 
@@ -814,6 +831,7 @@ export function normalizeTokens(
     tokens.push({
       text: row.text,
       ...(ref !== undefined ? { ref } : {}),
+      ...(reading !== undefined ? { reading } : {}),
       ...(clickable !== undefined ? { clickable } : {}),
       ...(formId !== undefined ? { formId } : {}),
       ...(formChain !== undefined ? { formChain } : {}),
@@ -1087,4 +1105,53 @@ function generateJapaneseConjugations(entry: GlossaryEntry): ConjugationTag[] {
   }
 
   return [];
+}
+
+const ICHIDAN_RESULT_FORMS = new Set<FormId>(["passive", "potential", "causative", "causative_passive"]);
+
+function orthographicCore(text: string): string {
+  return text.replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, "");
+}
+
+function isKanaWord(text: string): boolean {
+  return text !== "" && /^[\u3040-\u30ff]+$/u.test(text);
+}
+
+function formSurface(surface: string, pos: PosCode, formId: FormId): string | null {
+  const tags = buildConjugations({ lemma: surface, pos, senses: ["."] });
+  const found = tags.find((tag) => tag.id === formId);
+  if (found) return found.surface;
+  return formId === "dict" ? surface : null;
+}
+
+function applyFormChain(surface: string, pos: PosCode, chain: readonly FormId[]): string | null {
+  let current = surface;
+  let currentPos = pos;
+  for (const formId of chain) {
+    const next = formSurface(current, currentPos, formId);
+    if (!next) return null;
+    current = next;
+    if (ICHIDAN_RESULT_FORMS.has(formId) && current.endsWith("る")) currentPos = "v1";
+  }
+  return current;
+}
+
+/** Kana pronunciation of this token in the sentence, derived from the glossary reading and the token's form. */
+export function sentenceReadingForToken(
+  token: Pick<TextToken, "text" | "formId" | "formChain">,
+  entry: Pick<GlossaryEntry, "lemma" | "reading" | "pos"> | undefined,
+): string | undefined {
+  const text = orthographicCore(token.text);
+  if (!text || !/[\u4e00-\u9faf]/u.test(text) || !entry) return undefined;
+  const lemma = entry.lemma.trim();
+  const dictReading = (entry.reading ?? "").trim();
+  if (lemma === "" || !isKanaWord(dictReading)) return undefined;
+  const chain = token.formChain && token.formChain.length > 0 ? token.formChain : [token.formId ?? "dict"];
+  const lemmaSurface = applyFormChain(lemma, entry.pos, chain);
+  const readingSurface = applyFormChain(dictReading, entry.pos, chain);
+  if (!lemmaSurface || !readingSurface) return undefined;
+  if (orthographicCore(lemmaSurface) !== text || !isKanaWord(readingSurface) || readingSurface === text) {
+    return undefined;
+  }
+  return readingSurface;
 }
