@@ -9,7 +9,7 @@ import { pickChallengeSentenceIndex } from "@/lib/listening-practice";
 import { isInteractivePointerTarget } from "@/lib/shell-swipe";
 import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
-import { ListeningPractice, PracticeSentence, ShadowControl } from "./listening-practice";
+import { ListeningPractice, PracticeModeBar, PracticeSentence, ShadowControl } from "./listening-practice";
 import { type SelectedWord } from "./tokenized-sentence";
 
 function translationBarWidths(text: string): { first: number; second: number | null } {
@@ -145,6 +145,7 @@ export function ChallengeStage({
 
       {solved ? (
         <div className="answer">
+          <PracticeModeBar mode={practiceMode} onModeChange={onModeChange} allowBlind={false} />
           <div className="listening-reveal-tools">
             <button
               type="button"

@@ -17,6 +17,41 @@ import { TokenizedSentence, type SelectedWord } from "./tokenized-sentence";
 
 const MODES: ListeningPracticeMode[] = ["dictation", "word_tiles", "keyword_cloze", "blind"];
 
+export function PracticeModeBar({
+  mode,
+  onModeChange,
+  allowBlind = true,
+}: {
+  mode: ListeningPracticeMode;
+  onModeChange: (mode: ListeningPracticeMode) => void;
+  allowBlind?: boolean;
+}) {
+  const { t } = useI18n();
+  const modes = allowBlind ? MODES : MODES.filter((item) => item !== "blind");
+  const activeMode: ListeningPracticeMode = modes.includes(mode) ? mode : modes[0];
+  const labels: Record<ListeningPracticeMode, string> = {
+    word_tiles: t("practice.wordTiles"),
+    keyword_cloze: t("practice.keyword"),
+    dictation: t("practice.dictation"),
+    blind: t("practice.blind"),
+  };
+  return (
+    <div className="practice-modes" role="group" aria-label={t("practice.modesLabel")}>
+      {modes.map((item) => (
+        <button
+          key={item}
+          type="button"
+          className="practice-mode"
+          aria-pressed={item === activeMode}
+          onClick={() => onModeChange(item)}
+        >
+          {labels[item]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ListeningPractice({
   segment,
   allSegments,
@@ -46,29 +81,11 @@ export function ListeningPractice({
 }) {
   const { t } = useI18n();
   const modes = allowBlind ? MODES : MODES.filter((item) => item !== "blind");
-  const activeMode: ListeningPracticeMode = modes.includes(mode) ? mode : "dictation";
-  const labels: Record<ListeningPracticeMode, string> = {
-    word_tiles: t("practice.wordTiles"),
-    keyword_cloze: t("practice.keyword"),
-    dictation: t("practice.dictation"),
-    blind: t("practice.blind"),
-  };
+  const activeMode: ListeningPracticeMode = modes.includes(mode) ? mode : modes[0];
 
   return (
     <div className="practice" onPointerDown={keepInteractivePointer}>
-      <div className="practice-modes" role="group" aria-label={t("practice.modesLabel")}>
-        {modes.map((item) => (
-          <button
-            key={item}
-            type="button"
-            className="practice-mode"
-            aria-pressed={item === activeMode}
-            onClick={() => onModeChange(item)}
-          >
-            {labels[item]}
-          </button>
-        ))}
-      </div>
+      <PracticeModeBar mode={mode} onModeChange={onModeChange} allowBlind={allowBlind} />
       {activeMode === "word_tiles" && (
         <WordTiles
           key={`${seed}:tiles`}

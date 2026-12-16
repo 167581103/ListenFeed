@@ -6,7 +6,7 @@ import type { ListeningSegment } from "@/lib/listening-segments";
 import { isInteractivePointerTarget } from "@/lib/shell-swipe";
 import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
-import { ListeningPractice, PracticeSentence, ShadowControl } from "./listening-practice";
+import { ListeningPractice, PracticeModeBar, PracticeSentence, ShadowControl } from "./listening-practice";
 import { type SelectedWord } from "./tokenized-sentence";
 
 function translationBarWidths(text: string): { first: number; second: number | null } {
@@ -112,6 +112,7 @@ export function ListeningSheet({
         )}
         {segment && revealed && (
           <div className="answer">
+            <PracticeModeBar mode={mode} onModeChange={onModeChange} />
             <div className="listening-reveal-tools">
               <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
                 {isHard ? t("practice.markedHard") : t("practice.markHard")}
