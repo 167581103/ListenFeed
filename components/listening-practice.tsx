@@ -1,14 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent, type KeyboardEvent, type PointerEvent } from "react";
 import type { ListeningPracticeMode } from "@/lib/learning-store";
 import type { ListeningSegment } from "@/lib/listening-segments";
 import {
   buildDictationBlocks,
   buildKeywordClozeExercise,
   buildWordTileExercise,
-  checkDictationBlocks,
-  type DictationBlocksCheckResult,
+  isDictationBlockMatch,
   type KeywordClozeExercise,
 } from "@/lib/listening-practice";
 import { isInteractivePointerTarget } from "@/lib/shell-swipe";
@@ -336,6 +335,34 @@ function ClozeChoices({
   );
 }
 
+function nextOpenIndex(flags: readonly boolean[], index: number): number | null {
+  for (let cursor = index + 1; cursor < flags.length; cursor += 1) {
+    if (!flags[cursor]) return cursor;
+  }
+  for (let cursor = 0; cursor < index; cursor += 1) {
+    if (!flags[cursor]) return cursor;
+  }
+  return null;
+}
+
+function forwardOpenIndex(flags: readonly boolean[], index: number): number | null {
+  for (let cursor = index + 1; cursor < flags.length; cursor += 1) {
+    if (!flags[cursor]) return cursor;
+  }
+  return null;
+}
+
+function previousOpenIndex(flags: readonly boolean[], index: number): number | null {
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    if (!flags[cursor]) return cursor;
+  }
+  return null;
+}
+
+function isNativeComposing(event: { nativeEvent: Event }): boolean {
+  return "isComposing" in event.nativeEvent && event.nativeEvent.isComposing === true;
+}
+
 function Dictation({
   segment,
   glossary,
@@ -353,80 +380,198 @@ function Dictation({
   const blocks = useMemo(() => buildDictationBlocks(segment, glossary, language), [glossary, language, segment]);
   const spaceDelimited = useMemo(() => /\s/u.test(segment.line.normalize("NFKC")), [segment.line]);
   const [inputs, setInputs] = useState<string[]>(() => blocks.map(() => ""));
-  const [result, setResult] = useState<DictationBlocksCheckResult | null>(null);
+  const [matched, setMatched] = useState<boolean[]>(() => blocks.map(() => false));
+  const [missed, setMissed] = useState<boolean[]>(() => blocks.map(() => false));
+  const [solved, setSolved] = useState(false);
+  const [failed, setFailed] = useState(false);
   const solvedRef = useRef(false);
+  const inputsRef = useRef(inputs);
+  const matchedRef = useRef(matched);
+  const missedRef = useRef(missed);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const composingIndexRef = useRef<number | null>(null);
 
   const focusBlock = (index: number) => {
     inputRefs.current[index]?.focus();
   };
 
-  const submit = () => {
-    if (blocks.length === 0) return;
-    const values = blocks.map((_, index) => inputs[index] ?? "");
-    if (values.every((value) => value.trim() === "")) return;
-    const next = checkDictationBlocks(values, blocks);
-    setResult(next);
-    if (next.ok) {
-      if (!solvedRef.current) {
-        solvedRef.current = true;
-        onSolved?.();
+  const writeInputs = (next: string[]) => {
+    inputsRef.current = next;
+    setInputs(next);
+  };
+
+  const writeMatched = (next: boolean[]) => {
+    matchedRef.current = next;
+    setMatched(next);
+  };
+
+  const writeMissed = (next: boolean[]) => {
+    missedRef.current = next;
+    setMissed(next);
+  };
+
+  const markSolved = () => {
+    setSolved(true);
+    setFailed(false);
+    if (solvedRef.current) return;
+    solvedRef.current = true;
+    onSolved?.();
+  };
+
+  const draftInput = (index: number, nextValue: string) => {
+    const nextInputs = inputsRef.current.slice();
+    nextInputs[index] = nextValue;
+    writeInputs(nextInputs);
+    if (!missedRef.current[index]) return;
+    const nextMissed = missedRef.current.slice();
+    nextMissed[index] = false;
+    writeMissed(nextMissed);
+  };
+
+  const commitInput = (index: number, nextValue: string) => {
+    const block = blocks[index];
+    if (!block) return;
+    const previous = inputsRef.current[index] ?? "";
+    if (nextValue !== "" && /^\s+$/u.test(nextValue)) {
+      if (previous !== "") {
+        const cleared = inputsRef.current.slice();
+        cleared[index] = "";
+        writeInputs(cleared);
       }
       return;
     }
+    const isMatch = isDictationBlockMatch(nextValue, block);
+    const wasMatch = matchedRef.current[index] === true;
+    if (previous === nextValue && wasMatch === isMatch) return;
+
+    const nextInputs = inputsRef.current.slice();
+    nextInputs[index] = nextValue;
+    writeInputs(nextInputs);
+
+    const nextMatched = matchedRef.current.slice();
+    const nextMissed = missedRef.current.slice();
+    nextMatched[index] = isMatch;
+    nextMissed[index] = false;
+    writeMatched(nextMatched);
+    writeMissed(nextMissed);
+    if (!isMatch || wasMatch) return;
+    if (blocks.every((_, item) => nextMatched[item])) {
+      markSolved();
+      return;
+    }
+    const nextIndex = nextOpenIndex(nextMatched, index);
+    if (nextIndex != null) focusBlock(nextIndex);
+  };
+
+  const submit = () => {
+    if (blocks.length === 0 || solvedRef.current) return;
+    const values = inputsRef.current;
+    if (!values.some((value, index) => matchedRef.current[index] || value.trim() !== "")) return;
+    const nextMatched = matchedRef.current.slice();
+    const nextMissed = missedRef.current.slice();
+    for (let index = 0; index < blocks.length; index += 1) {
+      if (nextMatched[index]) {
+        nextMissed[index] = false;
+        continue;
+      }
+      const isMatch = isDictationBlockMatch(values[index] ?? "", blocks[index]);
+      nextMatched[index] = isMatch;
+      nextMissed[index] = !isMatch;
+    }
+    writeMatched(nextMatched);
+    writeMissed(nextMissed);
+    if (nextMatched.every(Boolean)) {
+      markSolved();
+      return;
+    }
+    setFailed(true);
     onMissed?.();
   };
 
   const clearMissed = () => {
-    setInputs((current) => blocks.map((_, index) => (result?.blocks[index]?.matched ? (current[index] ?? "") : "")));
-    setResult((current) => {
-      if (!current) return current;
-      return {
-        ok: false,
-        blocks: current.blocks.map((block) => (block.matched ? block : { ...block, input: "" })),
-      };
-    });
+    const nextInputs = inputsRef.current.map((value, index) => (matchedRef.current[index] ? value : ""));
+    writeInputs(nextInputs);
+    writeMissed(blocks.map(() => false));
+    const first = matchedRef.current.findIndex((flag) => !flag);
+    if (first >= 0) focusBlock(first);
   };
 
   const retry = () => {
-    setInputs(blocks.map(() => ""));
-    setResult(null);
+    const empty = blocks.map(() => "");
+    const flags = blocks.map(() => false);
+    writeInputs(empty);
+    writeMatched(flags);
+    writeMissed(blocks.map(() => false));
+    solvedRef.current = false;
+    setSolved(false);
+    setFailed(false);
     focusBlock(0);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
-    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.nativeEvent.isComposing || event.key === "Process" || composingIndexRef.current === index) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      if (index < blocks.length - 1) focusBlock(index + 1);
+      const nextIndex = forwardOpenIndex(matchedRef.current, index);
+      if (nextIndex != null) focusBlock(nextIndex);
       else submit();
       return;
     }
-    const singleWord = !/\s/u.test(blocks[index]?.expected ?? "");
-    if (event.key === " " && spaceDelimited && singleWord && event.currentTarget.value.trim() !== "" && index < blocks.length - 1) {
-      event.preventDefault();
-      focusBlock(index + 1);
+    if (event.key === " ") {
+      const singleWord = !/\s/u.test(blocks[index]?.expected ?? "");
+      const current = event.currentTarget.value;
+      if (current === "") {
+        event.preventDefault();
+        return;
+      }
+      if (spaceDelimited && singleWord && current.trim() !== "") {
+        event.preventDefault();
+        const nextIndex = forwardOpenIndex(matchedRef.current, index);
+        if (nextIndex != null) focusBlock(nextIndex);
+      }
       return;
     }
-    if (event.key === "Backspace" && event.currentTarget.value === "" && index > 0) {
+    if (event.key === "Backspace" && event.currentTarget.value === "") {
+      const previous = previousOpenIndex(matchedRef.current, index);
+      if (previous == null) return;
       event.preventDefault();
-      focusBlock(index - 1);
+      focusBlock(previous);
     }
+  };
+
+  const onChange = (event: ChangeEvent<HTMLInputElement>, index: number) => {
+    const nextValue = event.target.value;
+    const composing = composingIndexRef.current === index || isNativeComposing(event);
+    if (!composing && (inputsRef.current[index] ?? "") === "" && nextValue !== "" && /^\s+$/u.test(nextValue)) {
+      event.target.value = "";
+      return;
+    }
+    if (composing) {
+      draftInput(index, nextValue);
+      return;
+    }
+    commitInput(index, nextValue);
+  };
+
+  const onCompositionStart = (index: number) => {
+    composingIndexRef.current = index;
+  };
+
+  const onCompositionEnd = (event: CompositionEvent<HTMLInputElement>, index: number) => {
+    composingIndexRef.current = null;
+    commitInput(index, event.currentTarget.value);
   };
 
   if (blocks.length === 0) return <p className="practice-hint">{t("practice.blindHint")}</p>;
 
-  const missed = result !== null && !result.ok;
+  const showRecovery = failed && !solved;
 
   return (
     <div className="practice-dictation-block">
       <div className="practice-blocks" role="group" aria-label={t("practice.dictationPlaceholder")}>
         {blocks.map((block, index) => {
           const value = inputs[index] ?? "";
-          const graded = result?.blocks[index];
-          const className = ["practice-block", graded?.matched ? "hit" : "", graded && !graded.matched ? "miss" : ""]
-            .filter(Boolean)
-            .join(" ");
+          const className = ["practice-block", matched[index] ? "hit" : "", missed[index] ? "miss" : ""].filter(Boolean).join(" ");
           return (
             <input
               key={block.id}
@@ -442,16 +587,11 @@ function Dictation({
               autoComplete="off"
               spellCheck={false}
               aria-label={t("practice.dictationPlaceholder")}
-              aria-invalid={graded ? !graded.matched : undefined}
-              readOnly={graded?.matched === true}
-              onChange={(event) => {
-                const nextValue = event.target.value;
-                setInputs((current) => {
-                  const next = blocks.map((_, item) => current[item] ?? "");
-                  next[index] = nextValue;
-                  return next;
-                });
-              }}
+              aria-invalid={missed[index] ? true : undefined}
+              readOnly={matched[index] === true}
+              onCompositionStart={() => onCompositionStart(index)}
+              onCompositionEnd={(event) => onCompositionEnd(event, index)}
+              onChange={(event) => onChange(event, index)}
               onKeyDown={(event) => onKeyDown(event, index)}
             />
           );
@@ -461,18 +601,18 @@ function Dictation({
         <button type="button" className="mini-action solid" onClick={submit}>
           {t("practice.check")}
         </button>
-        {missed && (
+        {showRecovery && (
           <button type="button" className="mini-action" onClick={clearMissed}>
             {t("practice.clear")}
           </button>
         )}
-        {missed && (
+        {showRecovery && (
           <button type="button" className="mini-action" onClick={retry}>
             {t("practice.tryAgain")}
           </button>
         )}
       </div>
-      {result?.ok && <p className="practice-status">{t("practice.correct")}</p>}
+      {solved && <p className="practice-status">{t("practice.correct")}</p>}
     </div>
   );
 }

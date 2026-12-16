@@ -84,12 +84,14 @@ export function buildDictationBlocks(
   glossary?: GlossaryMap,
   language?: string,
 ): DictationBlock[] {
-  const model = buildPracticeChunks(segment, language, glossary);
-  return model.chunks.map((chunk, index) => {
-    const block: DictationBlock = { id: `b${index}`, expected: chunk.text };
-    if (chunk.reading) block.kanaExpected = chunk.reading;
-    return block;
-  });
+  const { pieces } = collectWordPieces(rejoinInternalConnectors(dictationLexAtoms(segment, language, glossary)));
+  return pieces
+    .filter((piece) => piece.text !== "")
+    .map((piece, index) => {
+      const block: DictationBlock = { id: `b${index}`, expected: piece.text };
+      if (piece.reading) block.kanaExpected = piece.reading;
+      return block;
+    });
 }
 
 export function buildKeywordClozeExercise(args: {
@@ -143,17 +145,20 @@ export function checkDictation(
   return { ok: false, normalizedInput, normalizedExpected, matchedWords };
 }
 
+export function isDictationBlockMatch(input: string, block: DictationBlock): boolean {
+  const normalized = normalizeBlockText(input);
+  const expected = normalizeBlockText(block.expected);
+  const kana = block.kanaExpected ? normalizeBlockText(block.kanaExpected) : "";
+  return normalized !== "" && (normalized === expected || (kana !== "" && normalized === kana));
+}
+
 export function checkDictationBlocks(
   inputs: readonly string[],
   blocks: readonly DictationBlock[],
 ): DictationBlocksCheckResult {
   const results = blocks.map((block, index) => {
     const input = inputs[index] ?? "";
-    const normalized = normalizeBlockText(input);
-    const expected = normalizeBlockText(block.expected);
-    const kana = block.kanaExpected ? normalizeBlockText(block.kanaExpected) : "";
-    const matched = normalized !== "" && (normalized === expected || (kana !== "" && normalized === kana));
-    return { id: block.id, input, matched };
+    return { id: block.id, input, matched: isDictationBlockMatch(input, block) };
   });
   return { ok: blocks.length > 0 && results.every((result) => result.matched), blocks: results };
 }
@@ -515,6 +520,23 @@ function lexAtomsFromLine(line: string, language: string | undefined): LexAtom[]
     if (part.segment !== "") atoms.push(...splitLexical(part.segment));
   }
   return atoms.length > 0 ? atoms : splitLexical(line);
+}
+
+function dictationLexAtoms(
+  segment: Pick<ListeningSegment, "line" | "tokens">,
+  language: string | undefined,
+  glossary?: GlossaryMap,
+): LexAtom[] {
+  if (segment.tokens && segment.tokens.length > 0) {
+    const atoms: LexAtom[] = [];
+    for (const token of segment.tokens) {
+      if (!token.text) continue;
+      if (token.ref) atoms.push(...lexAtomsFromTokens([token], glossary));
+      else atoms.push(...lexAtomsFromLine(token.text, language));
+    }
+    return atoms;
+  }
+  return lexAtomsFromLine(segment.line ?? "", language);
 }
 
 function splitLexical(text: string): LexAtom[] {

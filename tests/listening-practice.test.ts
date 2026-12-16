@@ -7,6 +7,7 @@ import {
   buildWordTileExercise,
   checkDictation,
   checkDictationBlocks,
+  isDictationBlockMatch,
   pickChallengeSentenceIndex,
   type TileExercise,
 } from "../lib/listening-practice";
@@ -290,41 +291,31 @@ test("dictation accepts normalized English and Japanese kana readings", () => {
   assert.equal(katakana.ok, true);
 });
 
-test("dictation blocks match word-tile chunks and grade each block", () => {
-  const english = segment({
-    line: "I went to the store.",
-    tokens: [
-      { text: "I" },
-      { text: " " },
-      { text: "went" },
-      { text: " " },
-      { text: "to" },
-      { text: " " },
-      { text: "the" },
-      { text: " " },
-      { text: "store" },
-      { text: "." },
-    ],
-  });
+test("dictation blocks keep function words separate and grade each block", () => {
+  const english = segment({ line: "I went to the store." });
   const englishBlocks = buildDictationBlocks(english, undefined, "en");
   assert.deepEqual(
     englishBlocks.map((block) => block.expected),
-    buildWordTileExercise(english, "en", "dictation").answer,
+    ["I", "went", "to", "the", "store"],
   );
+  assert.deepEqual(buildWordTileExercise(english, "en").answer, ["I", "went to the", "store"]);
   assert.equal(englishBlocks.every((block) => block.kanaExpected === undefined), true);
   assert.equal(englishBlocks.every((block) => PUNCT.test(block.expected) === false), true);
-  const exact = checkDictationBlocks(["I", "went to the", "store"], englishBlocks);
-  assert.equal(exact.ok, true);
-  const loose = checkDictationBlocks(["i", "Went  to   the", "STORE."], englishBlocks);
-  assert.equal(loose.ok, true);
-  const partial = checkDictationBlocks(["I", "went too the", "store"], englishBlocks);
-  assert.equal(partial.ok, false);
+
+  const phrase = segment({
+    line: "I went to the store.",
+    tokens: [{ text: "I " }, { text: "went to the" }, { text: " store." }],
+  });
   assert.deepEqual(
-    partial.blocks.map((block) => block.matched),
-    [true, false, true],
+    buildDictationBlocks(phrase, undefined, "en").map((block) => block.expected),
+    ["I", "went", "to", "the", "store"],
   );
-  assert.equal(partial.blocks[1].input, "went too the");
-  assert.equal(checkDictationBlocks(["", "", ""], englishBlocks).ok, false);
+
+  const connectors = buildDictationBlocks(segment({ line: "I don't want a check-in." }), undefined, "en");
+  assert.deepEqual(
+    connectors.map((block) => block.expected),
+    ["I", "don't", "want", "a", "check-in"],
+  );
 
   const glossary: GlossaryMap = {
     kyou: { lemma: "今日", reading: "きょう", pos: "noun", senses: ["today"] },
@@ -344,22 +335,53 @@ test("dictation blocks match word-tile chunks and grade each block", () => {
   const japaneseBlocks = buildDictationBlocks(japanese, glossary, "ja");
   assert.deepEqual(
     japaneseBlocks.map((block) => block.expected),
-    ["今日は", "いい", "天気です"],
+    ["今日", "は", "いい", "天気", "です"],
   );
   assert.deepEqual(
     japaneseBlocks.map((block) => block.kanaExpected),
-    ["きょうは", "いい", "てんきです"],
+    ["きょう", undefined, "いい", "てんき", undefined],
   );
-  assert.equal(checkDictationBlocks(["今日は", "いい", "天気です"], japaneseBlocks).ok, true);
-  assert.equal(checkDictationBlocks(["きょうは", "いい", "てんきです"], japaneseBlocks).ok, true);
-  assert.equal(checkDictationBlocks(["キョウハ", "イイ", "テンキデス"], japaneseBlocks).ok, true);
-  const missed = checkDictationBlocks(["きょうは", "わるい", "てんきです"], japaneseBlocks);
+  assert.equal(checkDictationBlocks(["今日", "は", "いい", "天気", "です"], japaneseBlocks).ok, true);
+  assert.equal(checkDictationBlocks(["きょう", "は", "イイ", "てんき", "デス"], japaneseBlocks).ok, true);
+  const missed = checkDictationBlocks(["今日", "が", "いい", "天気", "ます"], japaneseBlocks);
   assert.equal(missed.ok, false);
   assert.deepEqual(
     missed.blocks.map((block) => block.matched),
-    [true, false, true],
+    [true, false, true, true, false],
   );
-  assert.equal(missed.blocks[1].input, "わるい");
+  assert.equal(missed.blocks[1].input, "が");
+
+  const glued = segment({
+    line: "部屋がきれいだ",
+    tokens: [{ text: "部屋が" }, { text: "きれいだ" }],
+  });
+  assert.deepEqual(
+    buildDictationBlocks(glued, undefined, "ja").map((block) => block.expected),
+    ["部屋", "が", "きれい", "だ"],
+  );
+
+  const longLine = "one two three four five six seven eight nine ten eleven twelve";
+  const longBlocks = buildDictationBlocks(segment({ line: longLine }), undefined, "en");
+  assert.deepEqual(
+    longBlocks.map((block) => block.expected),
+    longLine.split(" "),
+  );
+  assert.ok(longBlocks.length > 9);
+  assert.ok(buildWordTileExercise(segment({ line: longLine }), "en").answer.length <= 9);
+
+  const store = englishBlocks[4];
+  assert.equal(isDictationBlockMatch("store", store), true);
+  assert.equal(isDictationBlockMatch("Store", store), true);
+  assert.equal(isDictationBlockMatch("ＳＴＯＲＥ", store), true);
+  assert.equal(isDictationBlockMatch("", store), false);
+  assert.equal(isDictationBlockMatch("   ", store), false);
+  const tenki = japaneseBlocks[3];
+  assert.equal(isDictationBlockMatch("天気", tenki), true);
+  assert.equal(isDictationBlockMatch("てんき", tenki), true);
+  assert.equal(isDictationBlockMatch("テンキ", tenki), true);
+  assert.equal(isDictationBlockMatch("きょう", japaneseBlocks[0]), true);
+  assert.equal(isDictationBlockMatch("", japaneseBlocks[0]), false);
+  assert.equal(checkDictationBlocks(["", "", "", "", ""], japaneseBlocks).ok, false);
 });
 
 test("challenge sentence selection skips short filler lines and prefers marked hard sentences", () => {
