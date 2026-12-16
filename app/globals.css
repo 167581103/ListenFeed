@@ -1891,6 +1891,18 @@ body {
   font-size: 18px;
 }
 
+.practice-slot {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 74px;
+  height: 38px;
+  border-bottom: 1px solid var(--line);
+}
+
+.practice-slot.active {
+  border-bottom-color: var(--ink);
+}
+
 .practice-cloze {
   margin: 0;
   font-size: 18px;
@@ -1946,11 +1958,40 @@ body {
   text-decoration: line-through;
 }
 
-.practice-dictation {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: end;
+.practice-dictation,
+.practice-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.practice-block {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 74px;
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.3;
+  field-sizing: content;
+}
+
+.practice-block.hit {
+  border-color: var(--ink);
+}
+
+.practice-block.miss {
+  border-style: dashed;
+  border-color: var(--ink);
+  color: var(--muted);
+  animation: practice-shake 0.32s ease;
 }
 
 .practice-input,
@@ -2225,6 +2266,7 @@ body {
 .practice-chip:focus-visible,
 .practice-tile:focus-visible,
 .practice-choice:focus-visible,
+.practice-block:focus-visible,
 .practice-input:focus-visible,
 .mini-action:focus-visible,
 .pool-bar button:focus-visible,
@@ -2259,6 +2301,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .practice-tray.miss,
+  .practice-block.miss,
   .practice-rec,
   .pool-drawer,
   .pool-drawer-scrim {

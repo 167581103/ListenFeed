@@ -292,7 +292,7 @@ export function FeedSurface({
               isActive={isActive}
               glossary={item.glossary}
               language={item.features?.language}
-              mode={listeningMode === "blind" ? "word_tiles" : listeningMode}
+              mode={listeningMode === "blind" ? "dictation" : listeningMode}
               onModeChange={changeListeningMode}
               onSolved={persistUnderstood}
               onMissed={markMissed}

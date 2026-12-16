@@ -1,20 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { ListeningPracticeMode } from "@/lib/learning-store";
 import type { ListeningSegment } from "@/lib/listening-segments";
 import {
+  buildDictationBlocks,
   buildKeywordClozeExercise,
   buildWordTileExercise,
-  checkDictation,
-  type DictationCheckResult,
+  checkDictationBlocks,
+  type DictationBlocksCheckResult,
   type KeywordClozeExercise,
 } from "@/lib/listening-practice";
 import { isInteractivePointerTarget } from "@/lib/shell-swipe";
 import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
 
-const MODES: ListeningPracticeMode[] = ["word_tiles", "keyword_cloze", "dictation", "blind"];
+const MODES: ListeningPracticeMode[] = ["dictation", "word_tiles", "keyword_cloze", "blind"];
 
 export function ListeningPractice({
   segment,
@@ -26,7 +27,6 @@ export function ListeningPractice({
   onModeChange,
   isHard,
   onToggleHard,
-  onReplay,
   onSolved,
   onMissed,
   allowBlind = true,
@@ -40,14 +40,13 @@ export function ListeningPractice({
   onModeChange: (mode: ListeningPracticeMode) => void;
   isHard: boolean;
   onToggleHard: () => void;
-  onReplay: () => void;
   onSolved?: () => void;
   onMissed?: () => void;
   allowBlind?: boolean;
 }) {
   const { t } = useI18n();
   const modes = allowBlind ? MODES : MODES.filter((item) => item !== "blind");
-  const activeMode: ListeningPracticeMode = modes.includes(mode) ? mode : "word_tiles";
+  const activeMode: ListeningPracticeMode = modes.includes(mode) ? mode : "dictation";
   const labels: Record<ListeningPracticeMode, string> = {
     word_tiles: t("practice.wordTiles"),
     keyword_cloze: t("practice.keyword"),
@@ -69,20 +68,6 @@ export function ListeningPractice({
             {labels[item]}
           </button>
         ))}
-      </div>
-      <div className="practice-tools">
-        <button
-          type="button"
-          className="practice-chip"
-          aria-pressed={isHard}
-          onClick={onToggleHard}
-        >
-          {isHard ? t("practice.markedHard") : t("practice.markHard")}
-        </button>
-        <ShadowControl key={seed} />
-        <button type="button" className="practice-chip" onClick={onReplay}>
-          {t("listening.replay")}
-        </button>
       </div>
       {activeMode === "word_tiles" && (
         <WordTiles
@@ -117,6 +102,12 @@ export function ListeningPractice({
         />
       )}
       {activeMode === "blind" && <p className="practice-hint">{t("practice.blindHint")}</p>}
+      <div className="practice-tools">
+        <ShadowControl key={seed} />
+        <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
+          {isHard ? t("practice.markedHard") : t("practice.markHard")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -178,12 +169,31 @@ function WordTiles({
   return (
     <div className="practice-tiles">
       <div className={`practice-tray ${status}`} aria-live="polite">
-        {placed.map((id) => (
-          <button key={id} type="button" className="practice-tile placed" onClick={() => unplace(id)} disabled={status === "right"}>
-            {textById.get(id)}
-          </button>
-        ))}
-        {exercise.punctuationSuffix && <span className="practice-punct">{exercise.punctuationSuffix}</span>}
+        {exercise.layout.map((part, layoutIndex) => {
+          if (part.kind === "punct") {
+            return (
+              <span key={`punct-${layoutIndex}`} className="practice-punct">
+                {part.text}
+              </span>
+            );
+          }
+          const id = placed[part.slotIndex];
+          if (id) {
+            return (
+              <button
+                key={id}
+                type="button"
+                className="practice-tile placed"
+                onClick={() => unplace(id)}
+                disabled={status === "right"}
+              >
+                {textById.get(id)}
+              </button>
+            );
+          }
+          const active = status !== "right" && part.slotIndex === placed.length;
+          return <span key={`slot-${part.slotIndex}`} className={active ? "practice-slot active" : "practice-slot"} aria-hidden="true" />;
+        })}
       </div>
       <div className="practice-bank">
         {exercise.tiles.map((tile) => {
@@ -335,14 +345,22 @@ function Dictation({
   onMissed?: () => void;
 }) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState("");
-  const [result, setResult] = useState<DictationCheckResult | null>(null);
+  const blocks = useMemo(() => buildDictationBlocks(segment, glossary, language), [glossary, language, segment]);
+  const spaceDelimited = useMemo(() => /\s/u.test(segment.line.normalize("NFKC")), [segment.line]);
+  const [inputs, setInputs] = useState<string[]>(() => blocks.map(() => ""));
+  const [result, setResult] = useState<DictationBlocksCheckResult | null>(null);
   const solvedRef = useRef(false);
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (draft.trim() === "") return;
-    const next = checkDictation(draft, segment, glossary, language);
+  const focusBlock = (index: number) => {
+    inputRefs.current[index]?.focus();
+  };
+
+  const submit = () => {
+    if (blocks.length === 0) return;
+    const values = blocks.map((_, index) => inputs[index] ?? "");
+    if (values.every((value) => value.trim() === "")) return;
+    const next = checkDictationBlocks(values, blocks);
     setResult(next);
     if (next.ok) {
       if (!solvedRef.current) {
@@ -354,34 +372,101 @@ function Dictation({
     onMissed?.();
   };
 
+  const clearMissed = () => {
+    setInputs((current) => blocks.map((_, index) => (result?.blocks[index]?.matched ? (current[index] ?? "") : "")));
+    setResult((current) => {
+      if (!current) return current;
+      return {
+        ok: false,
+        blocks: current.blocks.map((block) => (block.matched ? block : { ...block, input: "" })),
+      };
+    });
+  };
+
+  const retry = () => {
+    setInputs(blocks.map(() => ""));
+    setResult(null);
+    focusBlock(0);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (index < blocks.length - 1) focusBlock(index + 1);
+      else submit();
+      return;
+    }
+    const singleWord = !/\s/u.test(blocks[index]?.expected ?? "");
+    if (event.key === " " && spaceDelimited && singleWord && event.currentTarget.value.trim() !== "" && index < blocks.length - 1) {
+      event.preventDefault();
+      focusBlock(index + 1);
+      return;
+    }
+    if (event.key === "Backspace" && event.currentTarget.value === "" && index > 0) {
+      event.preventDefault();
+      focusBlock(index - 1);
+    }
+  };
+
+  if (blocks.length === 0) return <p className="practice-hint">{t("practice.blindHint")}</p>;
+
+  const missed = result !== null && !result.ok;
+
   return (
     <div className="practice-dictation-block">
-      <form className="practice-dictation" onSubmit={submit}>
-        <input
-          className="practice-input"
-          value={draft}
-          enterKeyHint="done"
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={t("practice.dictationPlaceholder")}
-          aria-label={t("practice.dictationPlaceholder")}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button type="submit" className="mini-action solid">
+      <div className="practice-blocks" role="group" aria-label={t("practice.dictationPlaceholder")}>
+        {blocks.map((block, index) => {
+          const value = inputs[index] ?? "";
+          const graded = result?.blocks[index];
+          const className = ["practice-block", graded?.matched ? "hit" : "", graded && !graded.matched ? "miss" : ""]
+            .filter(Boolean)
+            .join(" ");
+          return (
+            <input
+              key={block.id}
+              ref={(node) => {
+                inputRefs.current[index] = node;
+              }}
+              className={className}
+              value={value}
+              size={Math.max(1, Array.from(value).length)}
+              enterKeyHint={index === blocks.length - 1 ? "done" : "next"}
+              autoCapitalize="off"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={t("practice.dictationPlaceholder")}
+              aria-invalid={graded ? !graded.matched : undefined}
+              readOnly={graded?.matched === true}
+              onChange={(event) => {
+                const nextValue = event.target.value;
+                setInputs((current) => {
+                  const next = blocks.map((_, item) => current[item] ?? "");
+                  next[index] = nextValue;
+                  return next;
+                });
+              }}
+              onKeyDown={(event) => onKeyDown(event, index)}
+            />
+          );
+        })}
+      </div>
+      <div className="practice-row">
+        <button type="button" className="mini-action solid" onClick={submit}>
           {t("practice.check")}
         </button>
-      </form>
-      {result && (
-        <ul className="practice-diff" aria-live="polite">
-          {result.matchedWords.map((word, index) => (
-            <li key={`${word.text}:${index}`} className={word.matched ? "hit" : "miss"}>
-              {word.text}
-            </li>
-          ))}
-        </ul>
-      )}
+        {missed && (
+          <button type="button" className="mini-action" onClick={clearMissed}>
+            {t("practice.clear")}
+          </button>
+        )}
+        {missed && (
+          <button type="button" className="mini-action" onClick={retry}>
+            {t("practice.tryAgain")}
+          </button>
+        )}
+      </div>
       {result?.ok && <p className="practice-status">{t("practice.correct")}</p>}
     </div>
   );

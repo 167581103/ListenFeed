@@ -89,6 +89,7 @@ export const en: MessageCatalog = {
   "practice.playMine": "Play mine",
   "practice.micDenied": "Microphone blocked",
   "practice.check": "Check",
+  "practice.clear": "Clear",
   "practice.tryAgain": "Try again",
   "practice.correct": "Correct",
   "practice.blindHint": "Listen, then tap Got it.",

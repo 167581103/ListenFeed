@@ -106,7 +106,6 @@ export function ListeningSheet({
             onModeChange={onModeChange}
             isHard={isHard}
             onToggleHard={onToggleHard}
-            onReplay={onReplay}
             onSolved={onPrimary}
             onMissed={onMissed}
           />

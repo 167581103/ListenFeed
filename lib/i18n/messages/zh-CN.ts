@@ -87,6 +87,7 @@ export const zhCN = {
   "practice.playMine": "听我的",
   "practice.micDenied": "麦克风未允许",
   "practice.check": "检查",
+  "practice.clear": "清空",
   "practice.tryAgain": "再试一次",
   "practice.correct": "正确",
   "practice.blindHint": "先听这一句，然后点「听懂了」。",

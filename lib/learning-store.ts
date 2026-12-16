@@ -20,7 +20,7 @@ const MAX_ENTRIES = 500;
 const PRUNE_TO = 400;
 
 const LISTENING_MODES: readonly ListeningPracticeMode[] = ["word_tiles", "keyword_cloze", "dictation", "blind"];
-export const DEFAULT_LISTENING_MODE: ListeningPracticeMode = "word_tiles";
+export const DEFAULT_LISTENING_MODE: ListeningPracticeMode = "dictation";
 
 function defaultStorage(): StorageLike | null {
   if (typeof window === "undefined") return null;

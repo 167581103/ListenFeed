@@ -89,6 +89,7 @@ export const ja: MessageCatalog = {
   "practice.playMine": "自分の声",
   "practice.micDenied": "マイクを使えません",
   "practice.check": "確認",
+  "practice.clear": "クリア",
   "practice.tryAgain": "もう一度",
   "practice.correct": "正解",
   "practice.blindHint": "聞いてから「聞き取れた」を押してください。",

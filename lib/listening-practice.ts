@@ -4,9 +4,14 @@ import { orderSenses, type GlossaryMap, type PosCode, type TextToken } from "./w
 
 export type WordTile = { id: string; text: string };
 
+export type TileLayoutPart =
+  | { kind: "tile"; slotIndex: number }
+  | { kind: "punct"; text: string };
+
 export type TileExercise = {
   tiles: WordTile[];
   answer: string[];
+  layout: TileLayoutPart[];
   punctuationSuffix: string;
 };
 
@@ -25,6 +30,12 @@ export type DictationCheckResult = {
   normalizedExpected: string;
   matchedWords: Array<{ text: string; matched: boolean }>;
 };
+
+export type DictationBlock = { id: string; expected: string; kanaExpected?: string };
+
+export type DictationBlockResult = { id: string; input: string; matched: boolean };
+
+export type DictationBlocksCheckResult = { ok: boolean; blocks: DictationBlockResult[] };
 
 const TILE_MAX = 9;
 const TERMINAL_PUNCT = /[.?!。？！]+$/u;
@@ -56,26 +67,29 @@ export function buildWordTileExercise(
   seed?: string,
 ): TileExercise {
   const line = segment.line ?? "";
-  const atoms = segment.tokens && segment.tokens.length > 0 ? atomsFromTokens(segment.tokens) : atomsFromLine(line, language);
-  const folded = foldAtoms(atoms);
-  const words = folded.pieces.filter((piece) => coreText(piece) !== "");
-  if (words.length === 0) {
-    const text = folded.suffix || line;
-    return { tiles: text ? [{ id: "t0", text }] : [], answer: text ? [text] : [], punctuationSuffix: "" };
-  }
-  const wordCount = words.length;
-  let merged = mergeFunctionWords(words);
-  if (merged.length < 2 && wordCount > 1) merged = words;
-  if (merged.length > TILE_MAX) merged = distribute(merged, TILE_MAX);
-  if (merged.length === 1 && wordCount > 1) merged = distribute(words, Math.min(wordCount, TILE_MAX));
-  const answer = merged.filter((piece) => piece !== "");
+  const model = buildPracticeChunks(segment, language);
+  const answer = model.chunks.map((chunk) => chunk.text);
   const tiles = answer.map((text, index) => ({ id: `t${index}`, text }));
   const shuffleSeed = seed && seed.trim() !== "" ? seed : line;
   return {
     tiles: shuffleTiles(tiles, `${shuffleSeed}:tiles`),
     answer,
-    punctuationSuffix: folded.suffix,
+    layout: model.layout,
+    punctuationSuffix: model.punctuationSuffix,
   };
+}
+
+export function buildDictationBlocks(
+  segment: Pick<ListeningSegment, "line" | "tokens">,
+  glossary?: GlossaryMap,
+  language?: string,
+): DictationBlock[] {
+  const model = buildPracticeChunks(segment, language, glossary);
+  return model.chunks.map((chunk, index) => {
+    const block: DictationBlock = { id: `b${index}`, expected: chunk.text };
+    if (chunk.reading) block.kanaExpected = chunk.reading;
+    return block;
+  });
 }
 
 export function buildKeywordClozeExercise(args: {
@@ -127,6 +141,21 @@ export function checkDictation(
     ? alignSpaced(chunks, normalizedInput)
     : alignCompact(chunks, inputCompact);
   return { ok: false, normalizedInput, normalizedExpected, matchedWords };
+}
+
+export function checkDictationBlocks(
+  inputs: readonly string[],
+  blocks: readonly DictationBlock[],
+): DictationBlocksCheckResult {
+  const results = blocks.map((block, index) => {
+    const input = inputs[index] ?? "";
+    const normalized = normalizeBlockText(input);
+    const expected = normalizeBlockText(block.expected);
+    const kana = block.kanaExpected ? normalizeBlockText(block.kanaExpected) : "";
+    const matched = normalized !== "" && (normalized === expected || (kana !== "" && normalized === kana));
+    return { id: block.id, input, matched };
+  });
+  return { ok: blocks.length > 0 && results.every((result) => result.matched), blocks: results };
 }
 
 export function pickChallengeSentenceIndex(
@@ -428,6 +457,295 @@ function isPunctuationText(text: string): boolean {
   return /^[\p{P}\p{S}]+$/u.test(text);
 }
 
+type LexAtom = {
+  kind: "word" | "space" | "punct";
+  text: string;
+  reading?: string;
+};
+
+type WordPiece = {
+  text: string;
+  reading?: string;
+  punctBefore: string;
+  spacedBefore: boolean;
+};
+
+function buildPracticeChunks(
+  segment: Pick<ListeningSegment, "line" | "tokens">,
+  language: string | undefined,
+  glossary?: GlossaryMap,
+): { chunks: WordPiece[]; layout: TileLayoutPart[]; punctuationSuffix: string } {
+  const line = segment.line ?? "";
+  const atoms =
+    segment.tokens && segment.tokens.length > 0
+      ? lexAtomsFromTokens(segment.tokens, glossary)
+      : lexAtomsFromLine(line, language);
+  const { pieces, trailing } = collectWordPieces(rejoinInternalConnectors(atoms));
+  const chunks = chunkWordPieces(pieces);
+  const layout: TileLayoutPart[] = [];
+  chunks.forEach((chunk, slotIndex) => {
+    if (chunk.punctBefore) layout.push({ kind: "punct", text: chunk.punctBefore });
+    layout.push({ kind: "tile", slotIndex });
+  });
+  if (trailing) layout.push({ kind: "punct", text: trailing });
+  return { chunks, layout, punctuationSuffix: trailing };
+}
+
+function lexAtomsFromTokens(tokens: Pick<TextToken, "text" | "ref">[], glossary?: GlossaryMap): LexAtom[] {
+  const atoms: LexAtom[] = [];
+  for (const token of tokens) {
+    if (!token.text) continue;
+    const parts = splitLexical(token.text);
+    const words = parts.filter((part) => part.kind === "word");
+    const rawReading = token.ref ? glossary?.[token.ref]?.reading : undefined;
+    const reading = words.length === 1 && rawReading ? coreText(rawReading) : "";
+    for (const part of parts) {
+      if (part.kind === "word" && reading) atoms.push({ kind: "word", text: part.text, reading });
+      else atoms.push({ kind: part.kind, text: part.text });
+    }
+  }
+  return atoms;
+}
+
+function lexAtomsFromLine(line: string, language: string | undefined): LexAtom[] {
+  const segmenter = createSegmenter(language);
+  if (!segmenter) return splitLexical(line);
+  const atoms: LexAtom[] = [];
+  for (const part of segmenter.segment(line)) {
+    if (part.segment !== "") atoms.push(...splitLexical(part.segment));
+  }
+  return atoms.length > 0 ? atoms : splitLexical(line);
+}
+
+function splitLexical(text: string): LexAtom[] {
+  const chars = Array.from(text);
+  const atoms: LexAtom[] = [];
+  let word = "";
+  let punct = "";
+  let space = "";
+  const flushWord = () => {
+    if (!word) return;
+    atoms.push({ kind: "word", text: word });
+    word = "";
+  };
+  const flushPunct = () => {
+    if (!punct) return;
+    atoms.push({ kind: "punct", text: punct });
+    punct = "";
+  };
+  const flushSpace = () => {
+    if (!space) return;
+    atoms.push({ kind: "space", text: space });
+    space = "";
+  };
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
+    if (isInternalConnector(chars, index)) {
+      flushPunct();
+      flushSpace();
+      word += char;
+      continue;
+    }
+    if (isSpaceChar(char)) {
+      flushWord();
+      flushPunct();
+      space += char;
+      continue;
+    }
+    if (isPunctChar(char)) {
+      flushWord();
+      flushSpace();
+      punct += char;
+      continue;
+    }
+    flushPunct();
+    flushSpace();
+    word += char;
+  }
+  flushWord();
+  flushPunct();
+  flushSpace();
+  return atoms;
+}
+
+function isInternalConnector(chars: string[], index: number): boolean {
+  const char = chars[index];
+  if (char !== "'" && char !== "’" && char !== "-") return false;
+  const prev = chars[index - 1];
+  const next = chars[index + 1];
+  return Boolean(prev && next && isLetter(prev) && isLetter(next));
+}
+
+function isLetter(char: string): boolean {
+  return /\p{L}/u.test(char);
+}
+
+function isSpaceChar(char: string): boolean {
+  return /^\s$/u.test(char);
+}
+
+function isPunctChar(char: string): boolean {
+  return /[\p{P}\p{S}]/u.test(char);
+}
+
+function rejoinInternalConnectors(atoms: LexAtom[]): LexAtom[] {
+  const joined: LexAtom[] = [];
+  for (let index = 0; index < atoms.length; index += 1) {
+    const atom = atoms[index];
+    const prev = joined[joined.length - 1];
+    const next = atoms[index + 1];
+    if (
+      prev &&
+      prev.kind === "word" &&
+      atom.kind === "punct" &&
+      (atom.text === "-" || atom.text === "'" || atom.text === "’") &&
+      next &&
+      next.kind === "word" &&
+      /\p{L}$/u.test(prev.text) &&
+      /^\p{L}/u.test(next.text)
+    ) {
+      const reading =
+        prev.reading || next.reading
+          ? `${prev.reading ?? prev.text}${atom.text}${next.reading ?? next.text}`
+          : undefined;
+      prev.text += atom.text + next.text;
+      if (reading) prev.reading = reading;
+      index += 1;
+      continue;
+    }
+    joined.push({ kind: atom.kind, text: atom.text, ...(atom.reading ? { reading: atom.reading } : {}) });
+  }
+  return joined;
+}
+
+function collectWordPieces(atoms: LexAtom[]): { pieces: WordPiece[]; trailing: string } {
+  const pieces: WordPiece[] = [];
+  let pendingPunct = "";
+  let sawSpace = false;
+  for (const atom of atoms) {
+    if (atom.kind === "space") {
+      sawSpace = true;
+      continue;
+    }
+    if (atom.kind === "punct") {
+      pendingPunct += atom.text;
+      continue;
+    }
+    pieces.push({
+      text: atom.text,
+      ...(atom.reading ? { reading: atom.reading } : {}),
+      punctBefore: pendingPunct,
+      spacedBefore: pieces.length > 0 && sawSpace,
+    });
+    pendingPunct = "";
+    sawSpace = false;
+  }
+  return { pieces, trailing: pendingPunct };
+}
+
+function chunkWordPieces(pieces: WordPiece[]): WordPiece[] {
+  if (pieces.length === 0) return [];
+  const originalCount = pieces.length;
+  const runs = splitWordRuns(pieces);
+  let chunked = runs.map((run) => mergeFunctionPieces(run));
+  let flat = chunked.flat();
+  if (flat.length < 2 && originalCount > 1) {
+    chunked = runs;
+    flat = chunked.flat();
+  }
+  if (flat.length > TILE_MAX) {
+    chunked = shrinkWordRuns(chunked, TILE_MAX);
+    flat = chunked.flat();
+  }
+  if (flat.length === 1 && originalCount > 1) {
+    chunked = shrinkWordRuns(runs, Math.min(originalCount, TILE_MAX));
+    flat = chunked.flat();
+  }
+  return flat.filter((piece) => piece.text !== "");
+}
+
+function splitWordRuns(pieces: WordPiece[]): WordPiece[][] {
+  const runs: WordPiece[][] = [];
+  let current: WordPiece[] = [];
+  for (const piece of pieces) {
+    if (current.length > 0 && piece.punctBefore) {
+      runs.push(current);
+      current = [];
+    }
+    current.push(piece);
+  }
+  if (current.length > 0) runs.push(current);
+  return runs;
+}
+
+function mergeFunctionPieces(pieces: WordPiece[]): WordPiece[] {
+  const merged: WordPiece[] = [];
+  for (const piece of pieces) {
+    if (merged.length > 0 && isFunctionWord(piece.text)) merged[merged.length - 1] = joinWordPieces(merged[merged.length - 1], piece);
+    else merged.push(piece);
+  }
+  if (merged.length > 1 && isFunctionWord(merged[0].text)) {
+    const [first, second, ...rest] = merged;
+    return [joinWordPieces(first, second), ...rest];
+  }
+  return merged;
+}
+
+function joinWordPieces(left: WordPiece, right: WordPiece): WordPiece {
+  const joiner = right.spacedBefore ? " " : "";
+  const reading =
+    left.reading || right.reading ? `${left.reading ?? left.text}${joiner}${right.reading ?? right.text}` : undefined;
+  return {
+    text: `${left.text}${joiner}${right.text}`,
+    ...(reading ? { reading } : {}),
+    punctBefore: left.punctBefore,
+    spacedBefore: left.spacedBefore,
+  };
+}
+
+function shrinkWordRuns(runs: WordPiece[][], max: number): WordPiece[][] {
+  const total = runs.reduce((sum, run) => sum + run.length, 0);
+  if (total <= max) return runs;
+  if (runs.length === 1) return [distributeWordPieces(runs[0], max)];
+  if (runs.length >= max) return runs;
+  const lengths = runs.map((run) => run.length);
+  const allocation = lengths.map(() => 1);
+  let budget = max - runs.length;
+  while (budget > 0) {
+    let best = -1;
+    let bestNeed = 0;
+    for (let index = 0; index < runs.length; index += 1) {
+      const need = lengths[index] - allocation[index];
+      if (need > bestNeed) {
+        bestNeed = need;
+        best = index;
+      }
+    }
+    if (best < 0 || bestNeed <= 0) break;
+    allocation[best] += 1;
+    budget -= 1;
+  }
+  return runs.map((run, index) => distributeWordPieces(run, allocation[index]));
+}
+
+function distributeWordPieces(pieces: WordPiece[], groups: number): WordPiece[] {
+  if (pieces.length === 0) return [];
+  if (groups <= 1) return [pieces.reduce((left, right) => joinWordPieces(left, right))];
+  const count = Math.max(1, Math.min(groups, pieces.length));
+  const base = Math.floor(pieces.length / count);
+  let extra = pieces.length % count;
+  const out: WordPiece[] = [];
+  let index = 0;
+  for (let group = 0; group < count; group += 1) {
+    const size = base + (extra > 0 ? 1 : 0);
+    if (extra > 0) extra -= 1;
+    const slice = pieces.slice(index, index + size);
+    out.push(slice.reduce((left, right) => joinWordPieces(left, right)));
+    index += size;
+  }
+  return out;
+}
+
 function foldAtoms(atoms: Atom[]): { pieces: string[]; suffix: string } {
   const copy = [...atoms];
   let suffix = "";
@@ -461,35 +779,6 @@ function foldAtoms(atoms: Atom[]): { pieces: string[]; suffix: string } {
   }
   if (pending && pieces.length > 0) pieces[pieces.length - 1] += pending;
   return { pieces, suffix };
-}
-
-function mergeFunctionWords(pieces: string[]): string[] {
-  const merged: string[] = [];
-  for (const piece of pieces) {
-    if (merged.length > 0 && isFunctionWord(piece)) merged[merged.length - 1] += piece;
-    else merged.push(piece);
-  }
-  if (merged.length > 1 && isFunctionWord(merged[0])) {
-    merged[1] = merged[0] + merged[1];
-    merged.shift();
-  }
-  return merged;
-}
-
-function distribute(pieces: string[], groups: number): string[] {
-  if (groups <= 1) return [pieces.join("")];
-  const count = Math.max(1, Math.min(groups, pieces.length));
-  const base = Math.floor(pieces.length / count);
-  let extra = pieces.length % count;
-  const out: string[] = [];
-  let index = 0;
-  for (let group = 0; group < count; group += 1) {
-    const size = base + (extra > 0 ? 1 : 0);
-    if (extra > 0) extra -= 1;
-    out.push(pieces.slice(index, index + size).join(""));
-    index += size;
-  }
-  return out;
 }
 
 function coreText(text: string): string {
@@ -628,6 +917,10 @@ function normalizeLoose(value: string): string {
     .replace(/[\p{P}\p{S}]+/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
+}
+
+function normalizeBlockText(value: string): string {
+  return normalizeLoose(value).replace(/ /g, "");
 }
 
 function normalizeCompact(value: string): string {

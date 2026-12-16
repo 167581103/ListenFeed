@@ -119,6 +119,8 @@ export function ChallengeStage({
 
   if (!segment) return null;
 
+  const practiceMode: ListeningPracticeMode = mode === "blind" ? "dictation" : mode;
+
   return (
     <div
       className="challenge-stage"
@@ -206,11 +208,10 @@ export function ChallengeStage({
           glossary={glossary}
           language={language}
           seed={`${item.id}:${index}:${session}:${roll}`}
-          mode={mode}
+          mode={practiceMode}
           onModeChange={onModeChange}
           isHard={hardSentences.includes(index)}
           onToggleHard={() => onToggleHard(index)}
-          onReplay={replay}
           onSolved={() => {
             setLocalSolved(true);
             onSolved(index);

@@ -72,16 +72,16 @@ test("learning records track understood sentences, completion, plays, and hard l
 
 test("learning preferences and pool cursors persist independently of card records", () => {
   const storage = memoryStorage();
-  assert.equal(loadListeningMode(storage), "word_tiles");
+  assert.equal(loadListeningMode(storage), "dictation");
   assert.equal(loadAutoAdvance(storage), false);
   assert.equal(loadPoolCursor("public:show", storage), null);
 
-  saveListeningMode("dictation", storage);
+  saveListeningMode("word_tiles", storage);
   saveAutoAdvance(true, storage);
   savePoolCursor("public:show", "ep-3", storage);
   savePoolCursor("private:notes", "note-1", storage);
 
-  assert.equal(loadListeningMode(storage), "dictation");
+  assert.equal(loadListeningMode(storage), "word_tiles");
   assert.equal(loadAutoAdvance(storage), true);
   assert.equal(loadPoolCursor("public:show", storage), "ep-3");
   assert.equal(loadPoolCursor("private:notes", storage), "note-1");
@@ -124,7 +124,7 @@ test("learning storage ignores invalid indexes, corrupt payloads, quota errors, 
   assert.equal(loadLearningRecord("card-2", storage).updatedAt, 0);
 
   saveListeningMode("nope" as "blind", storage);
-  assert.equal(loadListeningMode(storage), "word_tiles");
+  assert.equal(loadListeningMode(storage), "dictation");
 
   const throwing: StorageLike = {
     getItem: () => null,
