@@ -225,6 +225,24 @@ function createMemoryVocabDb() {
   };
 }
 
+function cloneRows<T>(rows: T[]): T[] {
+  return JSON.parse(JSON.stringify(rows)) as T[];
+}
+
+async function assertVocabConflict(run: () => Promise<unknown>): Promise<VocabSyncError> {
+  try {
+    await run();
+  } catch (error) {
+    assert.ok(error instanceof VocabSyncError);
+    assert.equal(error.status, 409);
+    assert.equal(error.code, "VOCAB_CONFLICT");
+    const details = error.details as { conflicts?: unknown[] };
+    assert.ok(Array.isArray(details.conflicts) && details.conflicts.length > 0);
+    return error;
+  }
+  assert.fail("expected VOCAB_CONFLICT");
+}
+
 test("mergeVocabSenses preserves existing indices, enriches missing locales, and appends new senses", () => {
   const existing = [
     { "zh-CN": "表示变化的结果", en: "marks result" },
@@ -325,8 +343,8 @@ test("lookup_vocab parses valid queries and rejects invalid language, pos, or em
   );
 });
 
-test("syncGlossaryToRegistry auto-aligns kana alias, appends senses without shifting old indices, and powers lookupVocabEntries", async () => {
-  const { db, entries, aliases } = createMemoryVocabDb();
+test("syncGlossaryToRegistry auto-aligns kana alias, blocks silent sense appends, and powers lookupVocabEntries", async () => {
+  const { db, entries, aliases, getQueryCount, resetQueryCount } = createMemoryVocabDb();
 
   // Card 1 introduces canonical 綺麗 (きれい, adj-na) with 1 sense
   const card1 = await syncGlossaryToRegistry(db, {
@@ -359,6 +377,35 @@ test("syncGlossaryToRegistry auto-aligns kana alias, appends senses without shif
   assert.equal(aliases.length, 1);
   assert.equal(aliases[0].alias_text, "きれい");
 
+  const beforeConflict = cloneRows(entries);
+  const aliasesBeforeConflict = cloneRows(aliases);
+  resetQueryCount();
+  const blocked = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        kirei: {
+          lemma: "きれい",
+          reading: "きれい",
+          pos: "adj-na",
+          senses: [{ "zh-CN": "干净", en: "clean" }],
+        },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  const blockedConflicts = (blocked.details as { conflicts: Array<Record<string, unknown>> }).conflicts;
+  assert.equal(blockedConflicts.length, 1);
+  assert.equal(blockedConflicts[0].reason, "SENSE_CONFLICT");
+  assert.equal(blockedConflicts[0].ref, "kirei");
+  assert.match(String(blockedConflicts[0].hint), /allowNewSense/);
+  assert.deepEqual(entries, beforeConflict);
+  assert.deepEqual(aliases, aliasesBeforeConflict);
+  assert.ok(getQueryCount() <= 3, `expected <= 3 read queries on conflict, got ${getQueryCount()}`);
+
   // Card 2 submits kana-only きれい with a new sense ("clean") at index 0
   const card2 = await syncGlossaryToRegistry(db, {
     visibility: "private",
@@ -369,6 +416,7 @@ test("syncGlossaryToRegistry auto-aligns kana alias, appends senses without shif
         lemma: "きれい",
         reading: "きれい",
         pos: "adj-na",
+        allowNewSense: true,
         senses: [{ "zh-CN": "干净", en: "clean" }],
       },
     },
@@ -387,6 +435,7 @@ test("syncGlossaryToRegistry auto-aligns kana alias, appends senses without shif
   assert.equal(entries.length, 1);
   assert.equal(card2.glossary.kirei.vocabId, kireiVocabId);
   assert.equal(card2.glossary.kirei.lemma, "綺麗");
+  assert.equal(card2.glossary.kirei.allowNewSense, undefined);
   assert.equal(card2.glossary.kirei.senses.length, 2);
   // Card 2's senseIndex 0 ("clean") was transparently remapped to index 1!
   assert.equal(card2.transcript[0].tokens?.[1].senseIndex, 1);
@@ -402,8 +451,8 @@ test("syncGlossaryToRegistry auto-aligns kana alias, appends senses without shif
   assert.equal(lookedUp.results[0].matches[0].matchedBy, "alias");
 });
 
-test("ambiguous kana aliases (橋 vs 箸) are NOT blindly merged and lookup returns both", async () => {
-  const { db, entries } = createMemoryVocabDb();
+test("ambiguous kana aliases (橋 vs 箸) conflict unless homonymId disambiguates them", async () => {
+  const { db, entries, getQueryCount, resetQueryCount } = createMemoryVocabDb();
 
   await syncGlossaryToRegistry(db, {
     visibility: "private",
@@ -418,18 +467,40 @@ test("ambiguous kana aliases (橋 vs 箸) are NOT blindly merged and lookup retu
   });
   assert.equal(entries.length, 2);
 
-  // Submitting bare kana はし without vocabId must NOT falsely merge into 橋 or 箸
+  const beforeConflict = cloneRows(entries);
+  resetQueryCount();
+  const blocked = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        hashi: { lemma: "はし", reading: "はし", pos: "noun", senses: [{ en: "edge" }] },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  const blockedConflicts = (blocked.details as { conflicts: Array<Record<string, unknown>> }).conflicts;
+  assert.equal(blockedConflicts[0].reason, "AMBIGUOUS_ALIAS");
+  const candidates = blockedConflicts[0].candidates as Array<{ lemma: string }>;
+  assert.deepEqual(candidates.map((candidate) => candidate.lemma).sort(), ["橋", "箸"].sort());
+  assert.match(String(blockedConflicts[0].hint), /homonymId/);
+  assert.deepEqual(entries, beforeConflict);
+  assert.ok(getQueryCount() <= 3, `expected <= 3 read queries on conflict, got ${getQueryCount()}`);
+
   const bare = await syncGlossaryToRegistry(db, {
     visibility: "private",
     ownerId: OWNER_A,
     language: "ja",
     glossary: {
-      hashi: { lemma: "はし", reading: "はし", pos: "noun", senses: [{ en: "edge" }] },
+      hashi: { lemma: "はし", reading: "はし", pos: "noun", homonymId: 1, senses: [{ en: "edge" }] },
     },
     transcript: [],
     data: {},
   });
   assert.equal(bare.stats.created, 1);
+  assert.equal(bare.glossary.hashi.homonymId, 1);
   assert.equal(entries.length, 3);
 
   const lookedUp = await lookupVocabEntries(
@@ -471,6 +542,31 @@ test("private card referencing public vocabId reuses without mutating public, an
   assert.equal(privReuse.glossary.yuki.vocabId, pubId);
   assert.equal(entries.length, 1);
 
+  const beforeShadow = cloneRows(entries);
+  const blockedShadow = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        yuki: {
+          lemma: "雪",
+          reading: "ゆき",
+          pos: "noun",
+          vocabId: pubId,
+          senses: [{ en: "snow" }, { en: "powder snow (skiing)" }],
+        },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  assert.equal(
+    (blockedShadow.details as { conflicts: Array<{ reason: string }> }).conflicts[0].reason,
+    "SENSE_CONFLICT",
+  );
+  assert.deepEqual(entries, beforeShadow);
+
   // Private card adding a custom sense creates a private shadow without touching public entry
   const privShadow = await syncGlossaryToRegistry(db, {
     visibility: "private",
@@ -482,6 +578,7 @@ test("private card referencing public vocabId reuses without mutating public, an
         reading: "ゆき",
         pos: "noun",
         vocabId: pubId,
+        allowNewSense: true,
         senses: [{ en: "snow" }, { en: "powder snow (skiing)" }],
       },
     },
@@ -523,6 +620,7 @@ test("syncGlossaryToRegistry batches an 82-entry glossary into O(1) SQL queries"
     lemma: string;
     reading: string;
     pos: "noun";
+    allowNewSense?: boolean;
     senses: { en: string; "zh-CN": string }[];
   }> = {};
   for (let i = 0; i < 82; i += 1) {
@@ -548,7 +646,7 @@ test("syncGlossaryToRegistry batches an 82-entry glossary into O(1) SQL queries"
   assert.equal(entries.length, 82);
   assert.ok(getQueryCount() <= 6, `expected <= 6 queries for 82 inserts, got ${getQueryCount()}`);
 
-  // Second sync: 82 existing entries with new sense added to every entry
+  // Second sync: appending a sense to every entry conflicts in one response and writes nothing.
   const enriched: typeof glossary = {};
   for (let i = 0; i < 82; i += 1) {
     enriched[`w${i}`] = {
@@ -556,6 +654,26 @@ test("syncGlossaryToRegistry batches an 82-entry glossary into O(1) SQL queries"
       senses: [...glossary[`w${i}`].senses, { en: `alt ${i}`, "zh-CN": `义项${i}` }],
     };
   }
+  const sensesBefore = entries.map((row) => cloneRows(row.senses as unknown[]));
+  resetQueryCount();
+  const blocked = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: enriched,
+      transcript: [],
+      data: {},
+    }),
+  );
+  assert.equal((blocked.details as { conflicts: unknown[] }).conflicts.length, 82);
+  assert.ok(getQueryCount() <= 3, `expected <= 3 read queries for 82 conflicts, got ${getQueryCount()}`);
+  assert.deepEqual(
+    entries.map((row) => row.senses),
+    sensesBefore,
+  );
+
+  for (const entry of Object.values(enriched)) entry.allowNewSense = true;
   resetQueryCount();
   const second = await syncGlossaryToRegistry(db, {
     visibility: "private",
@@ -568,4 +686,356 @@ test("syncGlossaryToRegistry batches an 82-entry glossary into O(1) SQL queries"
   assert.equal(second.stats.matched, 82);
   assert.equal(second.stats.created, 0);
   assert.ok(getQueryCount() <= 6, `expected <= 6 queries for 82 updates, got ${getQueryCount()}`);
+  assert.equal((entries[0].senses as unknown[]).length, 2);
+});
+
+test("IDENTITY_CONFLICT blocks a different pos or a drifted reading without writing", async () => {
+  const { db, entries, getQueryCount, resetQueryCount } = createMemoryVocabDb();
+  await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      taberu: { lemma: "食べる", reading: "たべる", pos: "v1", senses: [{ en: "to eat" }] },
+    },
+    transcript: [],
+    data: {},
+  });
+  const before = cloneRows(entries);
+
+  resetQueryCount();
+  const wrongPos = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        taberu: { lemma: "食べる", reading: "たべる", pos: "verb", senses: [{ en: "to eat" }] },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  const wrongPosConflict = (wrongPos.details as { conflicts: Array<Record<string, unknown>> }).conflicts[0];
+  assert.equal(wrongPosConflict.reason, "IDENTITY_CONFLICT");
+  assert.equal(wrongPosConflict.ref, "taberu");
+  const wrongPosCandidates = wrongPosConflict.candidates as Array<{ pos: string; vocabId: string }>;
+  assert.equal(wrongPosCandidates[0].pos, "v1");
+  assert.equal(wrongPosCandidates[0].vocabId, entries[0].id);
+  assert.match(String(wrongPosConflict.hint), /homonymId/);
+  assert.deepEqual(entries, before);
+  assert.ok(getQueryCount() <= 3, `expected <= 3 read queries, got ${getQueryCount()}`);
+
+  resetQueryCount();
+  const driftedReading = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        taberu: { lemma: "食べる", reading: "たべ", pos: "v1", senses: [{ en: "to eat" }] },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  assert.equal(
+    (driftedReading.details as { conflicts: Array<{ reason: string }> }).conflicts[0].reason,
+    "IDENTITY_CONFLICT",
+  );
+  assert.deepEqual(entries, before);
+  assert.ok(getQueryCount() <= 3, `expected <= 3 read queries, got ${getQueryCount()}`);
+
+  const missingReading = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        taberu: { lemma: "食べる", pos: "v1", senses: [{ en: "to eat" }] },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  assert.equal(
+    (missingReading.details as { conflicts: Array<{ reason: string }> }).conflicts[0].reason,
+    "IDENTITY_CONFLICT",
+  );
+  assert.deepEqual(entries, before);
+});
+
+test("SENSE_CONFLICT blocks wording drift, allows locale enrichment, and appends with allowNewSense", async () => {
+  const { db, entries, getQueryCount, resetQueryCount } = createMemoryVocabDb();
+  await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "snow" }] },
+    },
+    transcript: [],
+    data: {},
+  });
+
+  const beforeDrift = cloneRows(entries);
+  resetQueryCount();
+  const drift = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "powder" }] },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  const driftConflict = (drift.details as { conflicts: Array<Record<string, unknown>> }).conflicts[0];
+  assert.equal(driftConflict.reason, "SENSE_CONFLICT");
+  const unmatched = driftConflict.unmatchedSenses as Array<{ index: number; sense: { en: string } }>;
+  assert.equal(unmatched[0].index, 0);
+  assert.equal(unmatched[0].sense.en, "powder");
+  const existing = driftConflict.existing as { senses: Array<{ index: number; sense: { en: string } }> };
+  assert.deepEqual(existing.senses, [{ index: 0, sense: { en: "snow" } }]);
+  assert.deepEqual(entries, beforeDrift);
+  assert.ok(getQueryCount() <= 3, `expected <= 3 read queries, got ${getQueryCount()}`);
+
+  const enriched = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "snow", "zh-CN": "雪" }] },
+    },
+    transcript: [],
+    data: {},
+  });
+  assert.equal(entries.length, 1);
+  assert.equal(enriched.glossary.yuki.senses.length, 1);
+  assert.deepEqual(enriched.glossary.yuki.senses[0], { en: "snow", "zh-CN": "雪" });
+  assert.equal(enriched.glossary.yuki.allowNewSense, undefined);
+
+  const beforeAppend = cloneRows(entries);
+  const blockedAppend = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "snowfall" }] },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  assert.equal(
+    (blockedAppend.details as { conflicts: Array<{ reason: string }> }).conflicts[0].reason,
+    "SENSE_CONFLICT",
+  );
+  assert.deepEqual(entries, beforeAppend);
+
+  const appended = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      yuki: {
+        lemma: "雪",
+        reading: "ゆき",
+        pos: "noun",
+        allowNewSense: true,
+        senses: [{ en: "snowfall" }],
+      },
+    },
+    transcript: [],
+    data: {},
+  });
+  assert.equal(appended.glossary.yuki.senses.length, 2);
+  assert.equal(appended.glossary.yuki.allowNewSense, undefined);
+  assert.equal(entries.length, 1);
+});
+
+test("one upsert reports every vocab conflict together and writes nothing", async () => {
+  const { db, entries, aliases, getQueryCount, resetQueryCount } = createMemoryVocabDb();
+  const seeded = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      taberu: { lemma: "食べる", reading: "たべる", pos: "v1", senses: [{ en: "to eat" }] },
+      hashi_bridge: { lemma: "橋", reading: "はし", pos: "noun", senses: [{ en: "bridge" }] },
+      hashi_chopsticks: { lemma: "箸", reading: "はし", pos: "noun", senses: [{ en: "chopsticks" }] },
+      yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "snow" }] },
+    },
+    transcript: [],
+    data: {},
+  });
+  const yukiId = seeded.glossary.yuki.vocabId!;
+  const before = cloneRows(entries);
+  const aliasesBefore = cloneRows(aliases);
+
+  resetQueryCount();
+  const blocked = await assertVocabConflict(() =>
+    syncGlossaryToRegistry(db, {
+      visibility: "private",
+      ownerId: OWNER_A,
+      language: "ja",
+      glossary: {
+        taberu: { lemma: "食べる", reading: "たべる", pos: "verb", senses: [{ en: "to eat" }] },
+        hashi: { lemma: "はし", reading: "はし", pos: "noun", senses: [{ en: "edge" }] },
+        yuki: { lemma: "雪", reading: "ゆき", pos: "noun", vocabId: yukiId, senses: [{ en: "powder" }] },
+        neko: { lemma: "猫", reading: "ねこ", pos: "noun", senses: [{ en: "cat" }] },
+      },
+      transcript: [],
+      data: {},
+    }),
+  );
+  const conflicts = (blocked.details as { conflicts: Array<{ ref: string; reason: string }> }).conflicts;
+  assert.deepEqual(
+    conflicts.map((conflict) => `${conflict.ref}:${conflict.reason}`).sort(),
+    ["hashi:AMBIGUOUS_ALIAS", "taberu:IDENTITY_CONFLICT", "yuki:SENSE_CONFLICT"],
+  );
+  assert.equal(entries.length, before.length);
+  assert.deepEqual(entries, before);
+  assert.deepEqual(aliases, aliasesBefore);
+  assert.equal(entries.some((row) => row.lemma === "猫"), false);
+  assert.ok(getQueryCount() <= 3, `expected <= 3 read queries, got ${getQueryCount()}`);
+});
+
+test("omitted senses reuse canonical vocabId senses and reject an out-of-range senseIndex", async () => {
+  const { db, entries } = createMemoryVocabDb();
+  const created = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      yuki: {
+        lemma: "雪",
+        reading: "ゆき",
+        pos: "noun",
+        senses: [{ en: "snow" }, { en: "snowfall" }],
+      },
+    },
+    transcript: [],
+    data: {},
+  });
+  const vocabId = created.glossary.yuki.vocabId!;
+
+  const reused = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      yuki: { lemma: "雪", pos: "noun", vocabId, senses: [] },
+    },
+    transcript: [
+      {
+        speaker: "A",
+        line: "雪",
+        terms: [],
+        tokens: [{ text: "雪", ref: "yuki", senseIndex: 1 }],
+      },
+    ],
+    data: {},
+  });
+  assert.equal(reused.stats.created, 0);
+  assert.equal(reused.glossary.yuki.vocabId, vocabId);
+  assert.equal(reused.glossary.yuki.lemma, "雪");
+  assert.equal(reused.glossary.yuki.reading, "ゆき");
+  assert.deepEqual(reused.glossary.yuki.senses, [{ en: "snow" }, { en: "snowfall" }]);
+  assert.equal(reused.glossary.yuki.allowNewSense, undefined);
+  assert.equal(reused.transcript[0].tokens?.[0].senseIndex, 1);
+  assert.equal(entries.length, 1);
+
+  const beforeMiss = cloneRows(entries);
+  await assert.rejects(
+    () =>
+      syncGlossaryToRegistry(db, {
+        visibility: "private",
+        ownerId: OWNER_A,
+        language: "ja",
+        glossary: {
+          yuki: { lemma: "雪", pos: "noun", vocabId, senses: [] },
+        },
+        transcript: [
+          {
+            speaker: "A",
+            line: "雪",
+            terms: [],
+            tokens: [{ text: "雪", ref: "yuki", senseIndex: 2 }],
+          },
+        ],
+        data: {},
+      }),
+    (error: unknown) =>
+      error instanceof VocabSyncError &&
+      error.status === 400 &&
+      error.code === "INVALID_TEMPLATE_DATA" &&
+      error.message.includes("transcript.0.tokens.0.senseIndex"),
+  );
+  assert.deepEqual(entries, beforeMiss);
+
+  const pub = await syncGlossaryToRegistry(db, {
+    visibility: "public",
+    ownerId: null,
+    language: "ja",
+    glossary: {
+      hana: {
+        lemma: "花",
+        reading: "はな",
+        pos: "noun",
+        senses: [{ en: "flower" }, { en: "blossom" }],
+      },
+    },
+    transcript: [],
+    data: {},
+  });
+  const pubId = pub.glossary.hana.vocabId!;
+  const privateReuse = await syncGlossaryToRegistry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    language: "ja",
+    glossary: {
+      hana: { lemma: "花", pos: "noun", vocabId: pubId, senses: [] },
+    },
+    transcript: [
+      {
+        speaker: "A",
+        line: "花",
+        terms: [],
+        tokens: [{ text: "花", ref: "hana", senseIndex: 1 }],
+      },
+    ],
+    data: {},
+  });
+  assert.equal(privateReuse.glossary.hana.vocabId, pubId);
+  assert.deepEqual(privateReuse.glossary.hana.senses, [{ en: "flower" }, { en: "blossom" }]);
+  assert.equal(entries.filter((row) => row.lemma === "花").length, 1);
+
+  const beforeBlock = cloneRows(entries);
+  await assert.rejects(
+    () =>
+      syncGlossaryToRegistry(db, {
+        visibility: "private",
+        ownerId: OWNER_A,
+        language: "ja",
+        glossary: {
+          hana: { lemma: "花", pos: "noun", vocabId: pubId, senses: [] },
+        },
+        transcript: [],
+        data: {
+          presentation: {
+            blocks: [{ tokens: [{ text: "花", ref: "hana", senseIndex: 4 }] }],
+          },
+        },
+      }),
+    (error: unknown) =>
+      error instanceof VocabSyncError &&
+      error.status === 400 &&
+      error.code === "INVALID_TEMPLATE_DATA" &&
+      error.message.includes("data.presentation.blocks.0.tokens.0.senseIndex"),
+  );
+  assert.deepEqual(entries, beforeBlock);
 });

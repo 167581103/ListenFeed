@@ -117,6 +117,8 @@ export type GlossaryEntry = {
   vocabId?: string;
   homonymId?: number;
   externalRef?: string;
+  /** Write-time flag. True appends a new sense onto an existing vocab entry. */
+  allowNewSense?: boolean;
 };
 
 export type GlossaryMap = Record<string, GlossaryEntry>;
@@ -271,6 +273,7 @@ export function isTokenClickable(token: TextToken, glossary?: GlossaryMap): bool
 }
 
 const VOCAB_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HAS_KANJI = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 
 export function normalizeLanguageCode(language: string | undefined): string {
   const normalized = (language ?? "").trim().toLowerCase();
@@ -514,6 +517,7 @@ export function normalizeGlossary(
   value: unknown,
   path: string,
   errors: LocalizedIssue[],
+  language?: string,
 ): GlossaryMap | undefined | null {
   if (value == null) return undefined;
   if (typeof value !== "object" || Array.isArray(value)) {
@@ -564,7 +568,12 @@ export function normalizeGlossary(
     }
 
     const senses: LocalizedText[] = [];
-    if (!Array.isArray(row.senses) || row.senses.length === 0) {
+    if (row.senses == null) {
+      if (row.vocabId == null) {
+        errors.push({ path: `${entryPath}.senses`, message: "senses must be a non-empty array" });
+        entryFailed = true;
+      }
+    } else if (!Array.isArray(row.senses) || row.senses.length === 0) {
       errors.push({ path: `${entryPath}.senses`, message: "senses must be a non-empty array" });
       entryFailed = true;
     } else {
@@ -635,6 +644,23 @@ export function normalizeGlossary(
       }
     }
 
+    if (normalizeLanguageCode(language) === "ja") {
+      if (lemma !== "" && HAS_KANJI.test(lemma) && reading === undefined && vocabId === undefined) {
+        errors.push({
+          path: `${entryPath}.reading`,
+          message: "reading is required for Japanese entries containing kanji",
+        });
+        entryFailed = true;
+      }
+      if (reading !== undefined && HAS_KANJI.test(reading)) {
+        errors.push({
+          path: `${entryPath}.reading`,
+          message: "reading must be kana, not kanji",
+        });
+        entryFailed = true;
+      }
+    }
+
     let homonymId: number | undefined;
     if (row.homonymId != null) {
       if (typeof row.homonymId !== "number" || !Number.isInteger(row.homonymId) || row.homonymId < 0 || row.homonymId > 99) {
@@ -652,6 +678,16 @@ export function normalizeGlossary(
         entryFailed = true;
       } else {
         externalRef = row.externalRef.trim();
+      }
+    }
+
+    let allowNewSense = false;
+    if (row.allowNewSense != null) {
+      if (typeof row.allowNewSense !== "boolean") {
+        errors.push({ path: `${entryPath}.allowNewSense`, message: "allowNewSense must be a boolean" });
+        entryFailed = true;
+      } else {
+        allowNewSense = row.allowNewSense;
       }
     }
 
@@ -695,6 +731,7 @@ export function normalizeGlossary(
       ...(vocabId !== undefined ? { vocabId } : {}),
       ...(homonymId !== undefined ? { homonymId } : {}),
       ...(externalRef !== undefined ? { externalRef } : {}),
+      ...(allowNewSense ? { allowNewSense: true } : {}),
     };
   }
 
@@ -853,7 +890,8 @@ export function validateTokenGlossaryRefs(
       });
       continue;
     }
-    if (token.senseIndex != null && token.senseIndex >= entry.senses.length) {
+    const reusesCanonicalSenses = Boolean(entry.vocabId) && entry.senses.length === 0;
+    if (token.senseIndex != null && token.senseIndex >= entry.senses.length && !reusesCanonicalSenses) {
       errors.push({
         path: `${tokenPath}.senseIndex`,
         message: `senseIndex must be less than glossary.${token.ref}.senses length (${entry.senses.length})`,
