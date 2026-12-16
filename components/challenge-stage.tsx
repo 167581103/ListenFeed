@@ -9,8 +9,8 @@ import { pickChallengeSentenceIndex } from "@/lib/listening-practice";
 import { isInteractivePointerTarget } from "@/lib/shell-swipe";
 import type { GlossaryMap } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
-import { ListeningPractice, ShadowControl } from "./listening-practice";
-import { TokenizedSentence, type SelectedWord } from "./tokenized-sentence";
+import { ListeningPractice, PracticeSentence, ShadowControl } from "./listening-practice";
+import { type SelectedWord } from "./tokenized-sentence";
 
 function translationBarWidths(text: string): { first: number; second: number | null } {
   const first = Math.min(92, Math.max(46, 42 + (text.length % 44)));
@@ -155,8 +155,7 @@ export function ChallengeStage({
               {hardSentences.includes(index) ? t("practice.markedHard") : t("practice.markHard")}
             </button>
           </div>
-          {speaker && <p className="speaker">{speaker}</p>}
-          <TokenizedSentence
+          <PracticeSentence
             text={segment.line}
             tokens={segment.tokens}
             glossary={glossary}
@@ -164,6 +163,7 @@ export function ChallengeStage({
             activeWordKey={activeWordKey}
             onSelectWord={onSelectWord}
           />
+          {speaker && <p className="speaker">{speaker}</p>}
           {translation &&
             (translationOpen ? (
               <p className="translation">{translation}</p>

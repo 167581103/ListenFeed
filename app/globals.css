@@ -982,11 +982,7 @@ body {
 
 .answer {
   display: grid;
-  gap: 12px;
-  padding: 17px;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  line-height: 1.55;
+  gap: 14px;
 }
 
 .answer p {
@@ -996,6 +992,7 @@ body {
 .speaker,
 .translation {
   color: var(--muted);
+  line-height: 1.55;
 }
 
 .sentence-line {
@@ -2011,6 +2008,7 @@ body {
 }
 
 .practice-input,
+.practice-reveal,
 .pool-drawer-search {
   width: 100%;
   margin: 0;
@@ -2022,12 +2020,49 @@ body {
   color: var(--ink);
   font: inherit;
   font-size: 16px;
+  line-height: 1.4;
+}
+
+textarea.practice-input {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.practice-reveal {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.practice-reveal .sentence-line {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
 }
 
 .practice-input:focus,
 .pool-drawer-search:focus {
   outline: none;
   border-bottom-color: var(--ink);
+}
+
+.practice-input.hit,
+.practice-input.hit:focus,
+.practice-reveal.hit {
+  color: var(--ok);
+  border-bottom-color: var(--ok);
+}
+
+.practice-input.miss,
+.practice-input.miss:focus {
+  border-bottom-style: dashed;
+  border-bottom-color: var(--ink);
+  color: var(--muted);
+  animation: practice-shake 0.32s ease;
 }
 
 .practice-input::placeholder,
@@ -2038,23 +2073,25 @@ body {
 .practice-diff {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px 10px;
   margin: 0;
   padding: 0;
+  font-size: 16px;
+  line-height: 1.4;
   list-style: none;
 }
 
 .practice-diff li.hit {
-  color: var(--ink);
+  color: var(--ok);
+  border-bottom: 1px solid var(--ok);
 }
 
 .practice-diff li.miss {
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--line);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  border-bottom: 1px dashed var(--ink);
 }
 
 .practice-rec {
@@ -2324,6 +2361,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .practice-tray.miss,
   .practice-block.miss,
+  .practice-input.miss,
   .practice-rec,
   .pool-drawer,
   .pool-drawer-scrim {
