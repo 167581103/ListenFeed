@@ -248,7 +248,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "upsert_card",
       description:
-        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering.",
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. senses may be omitted when vocabId reuses an existing entry. Appending a new sense requires allowNewSense: true. A conflicting lemma, alias, or sense returns 409 VOCAB_CONFLICT with details.conflicts.",
       inputSchema: {
         type: "object",
         required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
@@ -301,12 +301,18 @@ export function toolCatalog(): unknown[] {
             type: "object",
             additionalProperties: {
               type: "object",
-              required: ["lemma", "pos", "senses"],
+              required: ["lemma", "pos"],
+              description:
+                "senses is required unless vocabId reuses an existing entry. allowNewSense: true is required when appending a new sense to an existing entry.",
               properties: {
                 lemma: { type: "string" },
                 reading: { type: "string" },
                 pos: { type: "string", enum: [...POS_CODES] },
                 senses: { type: "array", minItems: 1, items: localizedTextSchema() },
+                allowNewSense: {
+                  type: "boolean",
+                  description: "Set true to append a genuinely new sense onto an existing vocab entry.",
+                },
                 forms: {
                   type: "array",
                   items: {
@@ -605,7 +611,9 @@ function parseUpsert(args: Record<string, unknown>): { ok: true; tool: ParsedToo
   const tags = parseTags(args.tags);
   if (!tags.ok) return tags;
   const glossaryIssues: LocalizedIssue[] = [];
-  const glossary = normalizeGlossary(args.glossary, "glossary", glossaryIssues);
+  const featureInput = asObject(args.features);
+  const glossaryLanguage = typeof featureInput?.language === "string" ? featureInput.language : undefined;
+  const glossary = normalizeGlossary(args.glossary, "glossary", glossaryIssues, glossaryLanguage);
   if (glossary === null || glossaryIssues.length > 0) {
     return fail(
       "INVALID_TEMPLATE_DATA",

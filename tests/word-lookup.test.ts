@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { toCardInstance } from "../lib/card-instance";
-import { parseToolCall } from "../lib/mcp-contract";
+import { parseToolCall, toolCatalog } from "../lib/mcp-contract";
 import { snapshotItem } from "../lib/pool-snapshot";
 import { toPublishableItem } from "../lib/published-item";
 import {
@@ -325,6 +325,127 @@ test("upsert_card rejects token mismatch, dangling refs, out-of-range senseIndex
   });
   assert.equal(badForm.ok, false);
   if (!badForm.ok) assert.equal(badForm.error.code, "INVALID_TEMPLATE_DATA");
+});
+
+test("Japanese glossary entries require a kana reading for kanji and allow vocabId reuse without senses", () => {
+  const card = (glossary: Record<string, unknown>, language = "ja") =>
+    parseToolCall("upsert_card", {
+      externalId: "ja-reading",
+      visibility: "private",
+      tags: [],
+      templateId: "composite",
+      templateVersion: 1,
+      audioAssetId,
+      data: {
+        title: { en: "Reading", "zh-CN": "读音" },
+        presentation: { kind: "article" },
+        tasks: [],
+      },
+      glossary,
+      transcript: [],
+      features: { language },
+    });
+
+  const missingReading = card({
+    yuki: { lemma: "雪", pos: "noun", senses: [{ en: "snow" }] },
+  }, "JA");
+  assert.equal(missingReading.ok, false);
+  if (!missingReading.ok) {
+    assert.equal(missingReading.error.code, "INVALID_TEMPLATE_DATA");
+    assert.match(missingReading.error.message, /reading is required for Japanese entries containing kanji/);
+  }
+
+  const kanjiReading = card({
+    yuki: { lemma: "雪", reading: "雪", pos: "noun", senses: [{ en: "snow" }] },
+  });
+  assert.equal(kanjiReading.ok, false);
+  if (!kanjiReading.ok) assert.match(kanjiReading.error.message, /reading must be kana, not kanji/);
+
+  const kanaLemma = card({
+    hashi: { lemma: "はし", pos: "noun", senses: [{ en: "bridge" }] },
+  });
+  assert.equal(kanaLemma.ok, true);
+
+  const englishKanji = card(
+    { yuki: { lemma: "雪", pos: "noun", senses: [{ en: "snow" }] } },
+    "en",
+  );
+  assert.equal(englishKanji.ok, true);
+
+  const vocabId = "22222222-2222-4222-8222-222222222222";
+  const reused = parseToolCall("upsert_card", {
+    externalId: "ja-reuse",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: {
+      title: { en: "Reading", "zh-CN": "读音" },
+      presentation: { kind: "article" },
+      tasks: [],
+    },
+    glossary: { yuki: { lemma: "雪", pos: "noun", vocabId } },
+    transcript: [{ speaker: "A", line: "雪", tokens: [{ text: "雪", ref: "yuki", senseIndex: 4 }] }],
+    features: { language: "ja" },
+  });
+  assert.equal(reused.ok, true, JSON.stringify(reused));
+  if (reused.ok && reused.tool.name === "upsert_card") {
+    assert.equal(reused.tool.glossary?.yuki.vocabId, vocabId);
+    assert.deepEqual(reused.tool.glossary?.yuki.senses, []);
+  }
+
+  const emptySenses = card({
+    yuki: { lemma: "雪", reading: "ゆき", pos: "noun", vocabId, senses: [] },
+  });
+  assert.equal(emptySenses.ok, false);
+  if (!emptySenses.ok) assert.match(emptySenses.error.message, /senses must be a non-empty array/);
+
+  const missingSenses = card({
+    yuki: { lemma: "雪", reading: "ゆき", pos: "noun" },
+  });
+  assert.equal(missingSenses.ok, false);
+
+  const badFlag = card({
+    yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "snow" }], allowNewSense: "yes" },
+  });
+  assert.equal(badFlag.ok, false);
+  if (!badFlag.ok) assert.match(badFlag.error.message, /allowNewSense must be a boolean/);
+
+  const falseFlag = card({
+    yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "snow" }], allowNewSense: false },
+  });
+  assert.equal(falseFlag.ok, true);
+  if (falseFlag.ok && falseFlag.tool.name === "upsert_card") {
+    assert.equal(falseFlag.tool.glossary?.yuki.allowNewSense, undefined);
+  }
+
+  const trueFlag = card({
+    yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ en: "snow" }], allowNewSense: true },
+  });
+  assert.equal(trueFlag.ok, true);
+  if (trueFlag.ok && trueFlag.tool.name === "upsert_card") {
+    assert.equal(trueFlag.tool.glossary?.yuki.allowNewSense, true);
+  }
+
+  const upsert = toolCatalog().find((tool) => tool.name === "upsert_card");
+  assert.ok(upsert);
+  assert.match(upsert.description, /409 VOCAB_CONFLICT/);
+  const schema = JSON.parse(JSON.stringify(upsert.inputSchema)) as {
+    properties: {
+      glossary: {
+        additionalProperties: {
+          required: string[];
+          description: string;
+          properties: Record<string, unknown>;
+        };
+      };
+    };
+  };
+  assert.deepEqual(schema.properties.glossary.additionalProperties.required, ["lemma", "pos"]);
+  assert.match(schema.properties.glossary.additionalProperties.description, /vocabId/);
+  assert.match(schema.properties.glossary.additionalProperties.description, /allowNewSense/);
+  assert.ok(schema.properties.glossary.additionalProperties.properties.allowNewSense);
 });
 
 test("get_card parses valid arguments and rejects invalid visibility or externalId", () => {

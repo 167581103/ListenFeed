@@ -58,6 +58,61 @@ export class VocabSyncError extends Error {
   }
 }
 
+export type VocabConflictIncoming = {
+  lemma: string;
+  reading: string;
+  pos: PosCode;
+  homonymId: number;
+};
+
+export type VocabConflictSense = {
+  index: number;
+  sense: LocalizedText;
+};
+
+export type VocabConflictCandidate = {
+  vocabId: string;
+  lemma: string;
+  reading: string;
+  pos: PosCode;
+  homonymId: number;
+  key: string;
+  senses: VocabConflictSense[];
+};
+
+export type VocabConflict =
+  | {
+      ref: string;
+      reason: "AMBIGUOUS_ALIAS";
+      incoming: VocabConflictIncoming;
+      candidates: VocabConflictCandidate[];
+      hint: string;
+    }
+  | {
+      ref: string;
+      reason: "IDENTITY_CONFLICT";
+      incoming: VocabConflictIncoming;
+      candidates: VocabConflictCandidate[];
+      hint: string;
+    }
+  | {
+      ref: string;
+      reason: "SENSE_CONFLICT";
+      incoming: VocabConflictIncoming;
+      existing: VocabConflictCandidate;
+      unmatchedSenses: VocabConflictSense[];
+      hint: string;
+    };
+
+const AMBIGUOUS_ALIAS_HINT =
+  "Multiple existing entries match this alias with compatible pos and reading. Reuse one candidate vocabId (omit senses, or match that entry's canonical lemma, reading, and pos) or set homonymId > 0 for a distinct entry.";
+
+const IDENTITY_CONFLICT_HINT =
+  "An existing entry already uses this lemma or alias and differs in pos or reading. Reuse one candidate vocabId with its canonical pos and reading, or set homonymId > 0 if this is a distinct homograph.";
+
+const SENSE_CONFLICT_HINT =
+  "Incoming senses are not on the existing entry. Reuse its vocabId and an existing senseIndex (omit senses, or repeat an existing sense), or pass allowNewSense: true to append the unmatched senses.";
+
 type VocabEntryRow = {
   id: string;
   visibility: VocabVisibility;
@@ -197,6 +252,22 @@ type NaturalKeyParts = {
   homonymId: number;
 };
 
+type ItemState = {
+  ref: string;
+  entry: GlossaryEntry;
+  lemma: string;
+  reading: string;
+  homonymId: number;
+  targetKey: NaturalKeyParts;
+  shadowPublic: VocabEntryRow | null;
+  resolved: VocabEntryRow | null;
+  directReuse: boolean;
+  wasCreated: boolean;
+  aligned?: GlossaryEntry;
+  senseMap?: number[];
+  compatibleAliases: VocabEntryRow[];
+};
+
 type AliasToEnsure = {
   vocabId: string;
   visibility: VocabVisibility;
@@ -263,21 +334,6 @@ export async function syncGlossaryToRegistry(
     };
   }
 
-  type ItemState = {
-    ref: string;
-    entry: GlossaryEntry;
-    lemma: string;
-    reading: string;
-    homonymId: number;
-    targetKey: NaturalKeyParts;
-    shadowPublic: VocabEntryRow | null;
-    resolved: VocabEntryRow | null;
-    directReuse: boolean;
-    wasCreated: boolean;
-    aligned?: GlossaryEntry;
-    senseMap?: number[];
-  };
-
   const items: ItemState[] = glossaryEntries.map(([ref, entry]) => {
     const lemma = entry.lemma.trim();
     const reading = (entry.reading ?? "").trim();
@@ -293,6 +349,7 @@ export async function syncGlossaryToRegistry(
       resolved: null,
       directReuse: false,
       wasCreated: false,
+      compatibleAliases: [],
     };
   });
 
@@ -329,9 +386,19 @@ export async function syncGlossaryToRegistry(
     const isSameScope = byId.visibility === visibility && byId.ownerId === ownerId;
     if (isSameScope) {
       item.resolved = byId;
+      if (item.entry.senses.length === 0) {
+        assertCanonicalSenseIndex(item.ref, byId.senses.length, params.transcript, params.data);
+      }
       continue;
     }
     if (visibility === "private" && byId.visibility === "public") {
+      if (item.entry.senses.length === 0) {
+        item.resolved = byId;
+        item.directReuse = true;
+        item.aligned = buildAlignedEntry(byId, byId.senses, byId.forms, byId.externalRef);
+        assertCanonicalSenseIndex(item.ref, byId.senses.length, params.transcript, params.data);
+        continue;
+      }
       const merged = mergeVocabSenses(byId.senses, item.entry.senses);
       const mergedForms = mergeFormOverrides(byId.forms, item.entry.forms);
       if (!merged.changed && !mergedForms.changed) {
@@ -363,7 +430,13 @@ export async function syncGlossaryToRegistry(
   const naturalLookupLemmas = [
     ...new Set(items.filter((item) => !item.resolved).map((item) => item.targetKey.lemma)),
   ];
-  const byNaturalKey = await findVocabByLemmas(db, visibility, ownerId, language, naturalLookupLemmas);
+  const { byNaturalKey, byLemma } = await findVocabByLemmas(
+    db,
+    visibility,
+    ownerId,
+    language,
+    naturalLookupLemmas,
+  );
   for (const item of items) {
     if (item.resolved) continue;
     const hit = byNaturalKey.get(naturalKeyString(item.targetKey));
@@ -374,9 +447,10 @@ export async function syncGlossaryToRegistry(
   const aliasCandidates = items.filter(
     (item) => !item.resolved && !item.shadowPublic && item.homonymId === 0,
   );
+  let aliasMap = new Map<string, VocabEntryRow[]>();
   if (aliasCandidates.length > 0) {
     const aliasTexts = [...new Set(aliasCandidates.map((item) => item.lemma))];
-    const aliasMap = await findAliasMatchesBatch(db, visibility, ownerId, language, aliasTexts);
+    aliasMap = await findAliasMatchesBatch(db, visibility, ownerId, language, aliasTexts);
     for (const item of aliasCandidates) {
       const candidates = aliasMap.get(item.lemma) ?? [];
       const matchingById = new Map<string, VocabEntryRow>();
@@ -385,10 +459,17 @@ export async function syncGlossaryToRegistry(
         if (item.reading !== "" && row.reading !== "" && row.reading !== item.reading) continue;
         matchingById.set(row.id, row);
       }
+      item.compatibleAliases = [...matchingById.values()];
       if (matchingById.size === 1) {
-        item.resolved = [...matchingById.values()][0];
+        item.resolved = item.compatibleAliases[0];
       }
     }
+  }
+
+  // 3.5. Reject alias, identity, and sense conflicts before any insert or update.
+  const conflicts = collectVocabConflicts(items, byLemma, aliasMap);
+  if (conflicts.length > 0) {
+    throw new VocabSyncError(409, "VOCAB_CONFLICT", vocabConflictMessage(conflicts), { conflicts });
   }
 
   // 4. Bulk-insert all unresolved entries in a single statement.
@@ -480,7 +561,10 @@ export async function syncGlossaryToRegistry(
     if (item.directReuse) continue;
     const base = item.resolved!;
     const current = latestById.get(base.id) ?? base;
-    const mergedSenses = mergeVocabSenses(current.senses, item.entry.senses);
+    const reuseCanonicalSenses = Boolean(item.entry.vocabId) && item.entry.senses.length === 0;
+    const mergedSenses = reuseCanonicalSenses
+      ? { senses: current.senses, indexMap: [] as number[], changed: false }
+      : mergeVocabSenses(current.senses, item.entry.senses);
     const mergedForms = mergeFormOverrides(current.forms, item.entry.forms);
     const nextExternalRef = current.externalRef ?? item.entry.externalRef;
     const externalRefChanged = nextExternalRef !== current.externalRef;
@@ -498,7 +582,7 @@ export async function syncGlossaryToRegistry(
     }
 
     collectEntryAliases(updated, item.lemma, aliasesToEnsure);
-    item.senseMap = mergedSenses.indexMap;
+    if (!reuseCanonicalSenses) item.senseMap = mergedSenses.indexMap;
   }
 
   if (dirtyIds.size > 0) {
@@ -582,9 +666,10 @@ async function findVocabByLemmas(
   ownerId: string | null,
   language: string,
   lemmas: string[],
-): Promise<Map<string, VocabEntryRow>> {
-  const out = new Map<string, VocabEntryRow>();
-  if (lemmas.length === 0) return out;
+): Promise<{ byNaturalKey: Map<string, VocabEntryRow>; byLemma: Map<string, VocabEntryRow[]> }> {
+  const byNaturalKey = new Map<string, VocabEntryRow>();
+  const byLemma = new Map<string, VocabEntryRow[]>();
+  if (lemmas.length === 0) return { byNaturalKey, byLemma };
   const found = await db.query(
     `SELECT id, visibility, owner_id, language, lemma, reading, pos,
             homonym_id, canonical_key, senses, forms, external_ref
@@ -597,9 +682,11 @@ async function findVocabByLemmas(
   );
   for (const raw of found) {
     const parsed = parseVocabRow(raw);
-    if (parsed) out.set(naturalKeyString(parsed), parsed);
+    if (!parsed) continue;
+    byNaturalKey.set(naturalKeyString(parsed), parsed);
+    pushMultiMap(byLemma, parsed.lemma, parsed);
   }
-  return out;
+  return { byNaturalKey, byLemma };
 }
 
 async function findAliasMatchesBatch(
@@ -744,6 +831,132 @@ async function insertVocabAliasesBatch(db: VocabDb, aliases: AliasToEnsure[]): P
      ON CONFLICT (vocab_id, alias_text) DO NOTHING`,
     params,
   );
+}
+
+function conflictIncoming(item: ItemState): VocabConflictIncoming {
+  return {
+    lemma: item.lemma,
+    reading: item.reading,
+    pos: item.entry.pos,
+    homonymId: item.homonymId,
+  };
+}
+
+function toConflictCandidate(row: VocabEntryRow): VocabConflictCandidate {
+  return {
+    vocabId: row.id,
+    lemma: row.lemma,
+    reading: row.reading,
+    pos: row.pos,
+    homonymId: row.homonymId,
+    key: row.canonicalKey,
+    senses: row.senses.map((sense, index) => ({ index, sense })),
+  };
+}
+
+function isUnresolvedDefaultHomonym(item: ItemState): boolean {
+  return !item.entry.vocabId && !item.resolved && !item.shadowPublic && item.homonymId === 0;
+}
+
+function collectVocabConflicts(
+  items: ItemState[],
+  byLemma: Map<string, VocabEntryRow[]>,
+  aliasMap: Map<string, VocabEntryRow[]>,
+): VocabConflict[] {
+  const conflicts: VocabConflict[] = [];
+  const ambiguousRefs = new Set<string>();
+
+  for (const item of items) {
+    if (!isUnresolvedDefaultHomonym(item) || item.compatibleAliases.length < 2) continue;
+    ambiguousRefs.add(item.ref);
+    conflicts.push({
+      ref: item.ref,
+      reason: "AMBIGUOUS_ALIAS",
+      incoming: conflictIncoming(item),
+      candidates: item.compatibleAliases.map(toConflictCandidate),
+      hint: AMBIGUOUS_ALIAS_HINT,
+    });
+  }
+
+  for (const item of items) {
+    if (!isUnresolvedDefaultHomonym(item) || ambiguousRefs.has(item.ref)) continue;
+    const rows = new Map<string, VocabEntryRow>();
+    for (const row of byLemma.get(item.lemma) ?? []) rows.set(row.id, row);
+    for (const row of aliasMap.get(item.lemma) ?? []) rows.set(row.id, row);
+    if (rows.size === 0) continue;
+    conflicts.push({
+      ref: item.ref,
+      reason: "IDENTITY_CONFLICT",
+      incoming: conflictIncoming(item),
+      candidates: [...rows.values()].map(toConflictCandidate),
+      hint: IDENTITY_CONFLICT_HINT,
+    });
+  }
+
+  for (const item of items) {
+    if (item.entry.senses.length === 0) continue;
+    const targetBase = item.resolved ?? item.shadowPublic;
+    if (!targetBase) continue;
+    const merged = mergeVocabSenses(targetBase.senses, item.entry.senses);
+    if (merged.senses.length <= targetBase.senses.length || item.entry.allowNewSense === true) continue;
+    const unmatchedSenses = item.entry.senses.flatMap((sense, index) =>
+      merged.indexMap[index] >= targetBase.senses.length ? [{ index, sense }] : [],
+    );
+    conflicts.push({
+      ref: item.ref,
+      reason: "SENSE_CONFLICT",
+      incoming: conflictIncoming(item),
+      existing: toConflictCandidate(targetBase),
+      unmatchedSenses,
+      hint: SENSE_CONFLICT_HINT,
+    });
+  }
+
+  return conflicts;
+}
+
+function vocabConflictMessage(conflicts: VocabConflict[]): string {
+  const refs = conflicts.map((conflict) => `${conflict.ref} (${conflict.reason})`).join(", ");
+  return `Vocabulary conflict: ${refs}`;
+}
+
+function assertCanonicalSenseIndex(
+  ref: string,
+  sensesLength: number,
+  transcript: TranscriptLine[],
+  data: Record<string, unknown>,
+): void {
+  const visit = (tokens: unknown, path: string) => {
+    if (!Array.isArray(tokens)) return;
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index];
+      if (!token || typeof token !== "object") continue;
+      const row = token as TextToken;
+      if (row.ref !== ref) continue;
+      const senseIndex = row.senseIndex ?? 0;
+      if (!Number.isInteger(senseIndex) || senseIndex < 0 || senseIndex >= sensesLength) {
+        throw new VocabSyncError(
+          400,
+          "INVALID_TEMPLATE_DATA",
+          `${path}.${index}.senseIndex must be less than glossary.${ref}.senses length (${sensesLength})`,
+          { ref, path: `${path}.${index}.senseIndex`, senseIndex, sensesLength },
+        );
+      }
+    }
+  };
+
+  transcript.forEach((line, index) => {
+    visit(line.tokens, `transcript.${index}.tokens`);
+  });
+
+  const presentation = data.presentation;
+  if (!presentation || typeof presentation !== "object" || Array.isArray(presentation)) return;
+  const blocks = (presentation as { blocks?: unknown }).blocks;
+  if (!Array.isArray(blocks)) return;
+  blocks.forEach((block, index) => {
+    if (!block || typeof block !== "object" || Array.isArray(block)) return;
+    visit((block as { tokens?: unknown }).tokens, `data.presentation.blocks.${index}.tokens`);
+  });
 }
 
 function buildAlignedEntry(
