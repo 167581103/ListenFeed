@@ -7,6 +7,7 @@ import { ApiError } from "./errors";
 const PUT_TTL_SECONDS = 15 * 60;
 const PLAY_TTL_SECONDS = 6 * 60 * 60;
 const PLAY_TTL_BUCKET_SECONDS = 60 * 60;
+const PUT_USER_AGENT = "ListenFeed/1.0";
 
 export function alignedAudioExpiry(nowSeconds: number): number {
   return Math.ceil(nowSeconds / PLAY_TTL_BUCKET_SECONDS) * PLAY_TTL_BUCKET_SECONDS + PLAY_TTL_SECONDS;
@@ -41,7 +42,7 @@ export async function presignPut(env: Env, bucket: string, key: string, contentT
   return {
     method: "PUT" as const,
     url: signed.url,
-    headers: { "Content-Type": contentType },
+    headers: { "Content-Type": contentType, "User-Agent": PUT_USER_AGENT },
     expiresAt: new Date(Date.now() + PUT_TTL_SECONDS * 1000).toISOString(),
   };
 }

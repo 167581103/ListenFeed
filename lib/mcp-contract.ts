@@ -230,7 +230,8 @@ export function toolCatalog(): unknown[] {
     },
     {
       name: "create_audio_upload",
-      description: "Reserve an audio object and return a presigned PUT URL. Do not send audio bytes over MCP.",
+      description:
+        "Reserve an mp3 or webm object and return a presigned PUT URL. PUT the bytes to upload.url and send every upload.headers field, including Content-Type and User-Agent ListenFeed/1.0. Send that same User-Agent on the MCP request. Call create_audio_upload again with the same arguments after the PUT: for mp3, alreadyExists is true when the object is in R2 and its size equals byteSize. Do not send audio bytes over MCP.",
       inputSchema: {
         type: "object",
         required: ["visibility", "sha256", "mimeType", "byteSize", "durationMs", "format"],
