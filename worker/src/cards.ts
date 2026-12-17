@@ -188,9 +188,15 @@ export async function createAudioUpload(env: Env, sql: Sql, actor: Actor, tool: 
   }
 
   const key = objectKey(tool.visibility, ownerId, tool.hash16, "mp3");
-  if (existing && existing.upload_status === "ready" && Number(existing.byte_size) === tool.byteSize) {
+  if (existing && Number(existing.byte_size) === tool.byteSize) {
     const head = await bucketFor(env, tool.visibility).head(key);
     if (head && head.size === tool.byteSize) {
+      if (existing.upload_status !== "ready") {
+        await sql.query(`UPDATE audio_assets SET upload_status = 'ready', duration_ms = $2 WHERE id = $1`, [
+          existing.id,
+          tool.durationMs,
+        ]);
+      }
       return { audioAssetId: String(existing.id), alreadyExists: true, storageKey: `/${key}` };
     }
   }

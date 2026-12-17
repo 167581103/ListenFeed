@@ -20,7 +20,7 @@ upsert_card ── status = published ──► 快照 latest.json
 
 ## 请求
 
-`Content-Type: application/json`。
+`Content-Type: application/json`。`User-Agent` 为 `ListenFeed/1.0`。
 
 `Accept` 含 `application/json` 时，响应为 JSON。`Accept` 只有 `text/event-stream` 时，响应为一条 SSE：`event: message`。
 
@@ -187,15 +187,15 @@ upsert_card ── status = published ──► 快照 latest.json
   "upload": {
     "method": "PUT",
     "url": "https://…",
-    "headers": { "Content-Type": "audio/mpeg" },
+    "headers": { "Content-Type": "audio/mpeg", "User-Agent": "ListenFeed/1.0" },
     "expiresAt": "2026-12-12T03:15:00.000Z"
   }
 }
 ```
 
-`upload.url` 在 15 分钟后失效。`PUT` 必须带上 `headers` 里的 `Content-Type`。
+`upload.url` 在 15 分钟后失效。`PUT` 带上 `headers` 里的每一项。
 
-同一用户、同一 `visibility`、同一哈希、同一 `byteSize` 的 mp3 已在 R2 时：
+同一用户、同一 `visibility`、同一哈希、同一 `byteSize` 再次调用时，R2 中该 mp3 的大小等于 `byteSize`：
 
 ```json
 { "audioAssetId": "uuid", "alreadyExists": true, "storageKey": "/users/{用户}/audio/{前16位}/speech.mp3" }
