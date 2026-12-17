@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>听力输入的覆盖率、声学层级与静态池选片</title>
+<style>
+  :root{
+    --paper:#ffffff;
+    --canvas:#e9e9e9;
+    --ink:#111111;
+    --ink-soft:#333333;
+    --ink-faint:#6b6b6b;
+    --rule:#111111;
+    --rule-soft:#c8c8c8;
+    --wash:#f4f4f4;
+  }
+
+  *{box-sizing:border-box;margin:0;padding:0;}
+
+  body{
+    font-family:"Source Serif 4","Iowan Old Style","Charter",Georgia,"Times New Roman",
+      "Songti SC","Source Han Serif SC","Noto Serif CJK SC",serif;
+    background:var(--canvas);
+    color:var(--ink);
+    font-size:15px;
+    line-height:1.85;
+    -webkit-font-smoothing:antialiased;
+    padding:40px 20px 64px;
+  }
+
+  /* ── A4 sheet ── */
+  .page{
+    width:210mm;
+    min-height:297mm;
+    margin:0 auto;
+    background:var(--paper);
+    padding:22mm 20mm 18mm;
+    box-shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px rgba(0,0,0,.08);
+    position:relative;
+  }
+
+  /* ── Title block ── */
+  .masthead{ text-align:center; }
+  .eyebrow{
+    font-size:10.5px; letter-spacing:.24em; text-transform:uppercase;
+    color:var(--ink-faint); margin-bottom:18px;
+  }
+  .title{
+    font-size:25px; font-weight:700; line-height:1.45; letter-spacing:.01em;
+    text-align:center; margin-bottom:10px;
+  }
+  .title-en{
+    font-size:14px; font-style:italic; color:var(--ink-soft);
+    line-height:1.6; margin:0 auto 18px; max-width:150mm;
+  }
+  .authors{ font-size:14.5px; margin-bottom:6px; }
+  .affiliation{ font-size:12px; color:var(--ink-faint); line-height:1.7; }
+  .corr{ font-size:11.5px; color:var(--ink-faint); margin-top:10px; }
+  .masthead-rule{
+    border:0; border-top:1.4px solid var(--rule);
+    margin:22px 0 0;
+  }
+
+  /* ── Abstract ── */
+  .abstract{
+    margin:24px 10mm 8px;
+    font-size:13.5px;
+    line-height:1.9;
+    text-align:justify;
+  }
+  .abstract .lbl{ font-weight:700; letter-spacing:.08em; margin-right:.4em; }
+  .abstract.en{ font-size:12.5px; margin-top:14px; color:var(--ink-soft); }
+  .keywords{
+    margin:10px 10mm 0; font-size:12.5px; line-height:1.8; color:var(--ink-soft);
+  }
+  .keywords b{ font-weight:700; color:var(--ink); }
+
+  /* ── Sections ── */
+  h2{
+    font-size:16.5px; font-weight:700; margin:34px 0 12px; text-align:left;
+  }
+  h2 .secnum{ display:inline-block; min-width:2.1em; }
+  h3{ font-size:14.5px; font-weight:700; margin:22px 0 8px; }
+  h3 .secnum{ margin-right:.5em; }
+  p{ margin-bottom:2px; text-align:justify; text-indent:2em; }
+  p.noindent{ text-indent:0; }
+  .lead{ text-indent:0; }
+
+  /* ── Figures ── */
+  figure{ margin:22px 0 10px; page-break-inside:avoid; }
+  figure svg{ display:block; width:100%; height:auto; }
+  .figcap{
+    font-size:12.5px; text-align:center; color:var(--ink-soft);
+    margin-top:8px; line-height:1.6;
+  }
+  .figcap b{ font-weight:700; color:var(--ink); }
+
+  /* ── Interactive (screen only) ── */
+  .interactive-body{
+    border:1px solid var(--rule); background:var(--paper);
+    padding:16px 18px; font-size:13px;
+  }
+  .interactive-body input[type="range"]{ width:100%; margin:10px 0; }
+  .interactive-body .row{ display:flex; gap:10px; flex-wrap:wrap; align-items:baseline; }
+  .interactive-body .val{
+    font-variant-numeric:tabular-nums; font-weight:700;
+  }
+  @media print{ .interactive{ display:none; } }
+
+  /* ── Tables (booktabs) ── */
+  .tableblock{ margin:20px 0 10px; page-break-inside:avoid; }
+  .tabcap{
+    font-size:12.5px; text-align:center; margin-bottom:6px; color:var(--ink-soft);
+  }
+  .tabcap b{ font-weight:700; color:var(--ink); }
+  table{
+    width:100%; border-collapse:collapse;
+    border-top:1.6px solid var(--rule); border-bottom:1.6px solid var(--rule);
+    font-size:12.5px;
+  }
+  thead th{
+    font-weight:700; text-align:center; padding:6px 8px;
+    border-bottom:1px solid var(--rule); line-height:1.5;
+  }
+  td{ padding:5.5px 8px; border:0; line-height:1.6; }
+  td.l{ text-align:left; } td.c{ text-align:center; } td.r{ text-align:right; }
+  td.num{ text-align:right; font-variant-numeric:tabular-nums; }
+
+  /* ── References ── */
+  .references{ margin-top:34px; }
+  .references h2{ margin-bottom:10px; }
+  .ref{
+    font-size:11.5px; line-height:1.75; margin-bottom:5px;
+    padding-left:2.2em; text-indent:-2.2em; text-align:left; color:var(--ink-soft);
+  }
+
+  /* ── Footnote ── */
+  .footnote{
+    margin-top:36px; border-top:1px solid var(--rule-soft); padding-top:8px;
+    font-size:10.5px; line-height:1.7; color:var(--ink-faint); text-indent:0;
+  }
+  .pageno{
+    position:absolute; bottom:9mm; left:0; right:0; text-align:center;
+    font-size:11px; color:var(--ink-faint); letter-spacing:.1em;
+  }
+
+  /* ── Print ── */
+  @page{ size:A4; margin:18mm 20mm; }
+  @media print{ .page{ break-after:page; } .page:last-of-type{ break-after:auto; } }
+  @media print{
+    body{ background:#fff; padding:0; }
+    .page{ width:auto; min-height:0; margin:0; padding:0; box-shadow:none; }
+    .pageno{ display:none; }
+  }
+
+  @media (max-width:700px){
+    body{ padding:0; }
+    .page{ width:100%; padding:24px 18px 32px; box-shadow:none; }
+    .abstract,.keywords{ margin-left:0; margin-right:0; }
+    .title{ font-size:20px; }
+  }
+</style>
+</head>
+<body>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var kEl = document.getElementById("k");
+  var sEl = document.getElementById("s");
+  var cEl = document.getElementById("c");
+  var cards = {
+    jia: { name: "甲", tier: 0, rate: 280, units: [[1,20],[2,14],[3,8],[4,4],[13,1],[14,1]] },
+    yi: { name: "乙", tier: 0, rate: 310, units: [[1,21],[2,14],[3,8],[4,6],[13,1]] },
+    bing: { name: "丙", tier: 2, rate: 290, units: [[1,16],[2,12],[3,8],[4,4]] }
+  };
+  function stats(card, knownMax) {
+    var tot = 0, kn = 0, unk = {};
+    card.units.forEach(function (pair) {
+      tot += pair[1];
+      if (pair[0] <= knownMax) kn += pair[1];
+      else unk[pair[0]] = true;
+    });
+    var ids = Object.keys(unk).map(Number);
+    return { cov: tot ? kn / tot : 1, unk: ids, n: ids.length };
+  }
+  function inBand(rate, base, lo, hi) {
+    var r = rate / base;
+    return r >= lo && r <= hi;
+  }
+  function render() {
+    var knownMax = +kEl.value;
+    var comfort = +sEl.value;
+    var ceiling = +cEl.value;
+    document.getElementById("kv").textContent = String(knownMax);
+    document.getElementById("sv").textContent = comfort + " 摩拉/分";
+    document.getElementById("cv").textContent = String(ceiling);
+    var A = stats(cards.jia, knownMax);
+    var B = stats(cards.yi, knownMax);
+    var C = stats(cards.bing, knownMax);
+    function intensive(card, st) {
+      return card.tier <= 1 && st.n >= 1 && st.n <= 3 && st.cov >= 0.90 && inBand(card.rate, comfort, 0.90, 1.10);
+    }
+    var seed = null;
+    if (intensive(cards.jia, A)) seed = "jia";
+    if (intensive(cards.yi, B)) {
+      if (!seed) seed = "yi";
+      else {
+        var sA = Math.abs(cards.jia.rate / comfort - 1);
+        var sB = Math.abs(cards.yi.rate / comfort - 1);
+        if (sB < sA) seed = "yi";
+      }
+    }
+    var lines = [];
+    function line(card, st, mode, score) {
+      lines.push(card.name + "　覆盖率 " + st.cov.toFixed(2) + "　陌生单元 " + st.n + "　" + mode + (score ? "　分 " + score : ""));
+    }
+    var seedCard = seed ? cards[seed] : null;
+    var seedSt = seed === "jia" ? A : seed === "yi" ? B : null;
+    ["jia","yi","bing"].forEach(function (key) {
+      var card = cards[key];
+      var st = key === "jia" ? A : key === "yi" ? B : C;
+      var mode = "不选";
+      var score = "";
+      if (seed === key) {
+        mode = "精听";
+        score = String(1000 - Math.abs(st.n - 2) * 100 - Math.round(Math.abs(card.rate / comfort - 1) * 100));
+      } else if (intensive(card, st)) {
+        mode = "精听队列";
+      } else if (seedCard && card.tier === seedCard.tier && st.n <= 1 && st.cov >= 0.98 && inBand(card.rate, seedCard.rate, 0.90, 1.15)) {
+        var ok = st.unk.every(function (id) { return seedSt.unk.indexOf(id) !== -1; });
+        if (ok) {
+          mode = "同构泛听";
+          score = String(1000 - st.n * 0 - Math.round(Math.abs(card.rate / seedCard.rate - 1) * 100));
+        }
+      } else if (seedCard && card.tier === 2 && ceiling >= 2 && st.cov >= 0.95 && st.n <= 4 && inBand(card.rate, comfort, 0.85, 1.05)) {
+        mode = "同主题狂听";
+        score = String(Math.round(st.cov * 1000));
+      }
+      line(card, st, mode, score);
+    });
+    document.getElementById("out").innerHTML = lines.map(function (t) { return "<div>" + t + "</div>"; }).join("");
+  }
+  kEl.oninput = sEl.oninput = cEl.oninput = render;
+  render();
+});
+</script>
+
+
+<div class="page"><header class="masthead">
+    <h1 class="title">听力输入的覆盖率、声学层级与静态池选片</h1>
+    <div class="authors">ListenFeed 内容图谱调研</div>
+    <div class="affiliation">2026 年 12 月</div>
+    <hr class="masthead-rule">
+  </header><div class="abstract">
+    <span class="lbl">摘要</span>ListenFeed 的选片今天只看发布序号和是否看过。本文把听力文献里的覆盖率、语速和声学条件收成一组可计算的资格，并规定它们放在播放页旁边的卡片画像里。精听要求覆盖率不低于 0.90 且陌生学习单元为 1 到 3 个；同构泛听要求陌生单元至多 1 个且属于上一张精听卡的新单元；同主题狂听在同一内容池上把声学层级推进一档，覆盖率不低于 0.95。学习单元沿用现有词条，分成词、语块和句式，不拆成语素。2 000 张卡的卡片画像 gzip 后为 274 KB，词表序号表 19 KB；在 Node v22.24.0 上对 2 000 张卡做一遍集合判断平均 2.5 毫秒。新用户用 8 张阶梯卡确定起点。对外等级由分桶首听通过率和舒适语速算出，不参与选片。录音棚通过率高而真实场景通过率低时，下一轮同主题狂听的目标层级停在脚本对话。
+  </div><div class="keywords"><b>关键词：</b>覆盖率；学习单元；声学层级；卡片画像；同构簇；冷启动</div><h2><span class="secnum">1</span>代码里的选片</h2><p>已发布卡的快照类型是 <i>PublishedItem</i>。顺序由单调递增的 <i>seq</i> 决定。客户端函数 <i>pickNext</i> 在已经下载的池里取下一张：还有未读卡时取得 <i>seq</i> 最大的一张；未读卡用完且后面仍有分页时，要求再取一页；全部看过之后，按上次观看时间从旧到新取，并避开最近 3 张。这个函数不读词表，也不读 <i>features</i>。</p><p>特征对象里已经留了语言、等级、主题、场景、独白或对话，以及 <i>speechRate</i>。类型注释把 <i>speechRate</i> 写成每分钟词数。日语样本 <i>jp-news-daily-2026-10-19</i> 的值是 269，正文 16 句，有声区间 40 339 毫秒，共 263 字。按每分钟词数理解，这段有声区间里要出现约 181 个词，16 句装不下。269 摩拉/分等于 4.48 摩拉/秒，低于日语能力试验课题理解 N5 的均值 5.05 摩拉/秒，与这条慢速新闻的定位一致。卡片画像因此把数值和单位分开存放。</p><p>词条表 <i>vocab_entries</i> 以词目、读音、词性和同形序号为自然键，义项和屈折形式放在 JSON 里。出现表 <i>vocab_occurrences</i> 的一行是一个词元，带有 <i>vocab_id</i>、<i>form_id</i> 和 <i>sense_index</i>，唯一键是卡片、行号和词元下标。发布作业在写入数据库时同步这两张表。静态页面只下载分页 JSON，运行时不查询数据库。</p><p>内容池以 <i>slug</i> 区分。每个池的快照按 20 张一页切开，已封口的页长缓存，<i>latest.json</i> 短缓存。选片若要把词表序号写进每一张播放卡，已封口的页会失效。卡片画像是同一池旁的另一组分页，播放页保持今天的字节。</p><div class="pageno">— 1 —</div></div><div class="page"><h2><span class="secnum">2</span>覆盖率与七项指标</h2><h3><span class="secnum">2.1</span>听力覆盖率的实测</h3><p>覆盖率是已掌握学习单元的词次除以卡片上全部学习单元的词次。学习单元是词或语块，按词表序号加义项判断掌握。句式不进入分母。助词进入分母，与连续词次的算法一致。</p><p>van Zeeland 与 Schmitt 把四段口语叙事的覆盖率控制在 100%、98%、95% 和 90%，请 40 名二语听者回答事实题，满分 10 分。结果见表 1。98% 显著高于 95% 和 90%；95% 与 90% 的平均分接近，但 90% 的标准差更大。他们据此把非正式口语的可用覆盖率放在 95%，并把 98% 视为更稳的一档。Nation 汇总后写道，合理理解和猜测大约需要 95% 的连续词，学术听力则有研究把门槛放在 98%。Webb 指出直接操纵听力覆盖率的实验只有 Bonk 和 van Zeeland 与 Schmitt 这两项，把「阅读 98%、听力 95%」写成通用定律会说过头。Bonk 的听者里，覆盖率高于 90% 时理解较好，也有人在 80%–89% 仍能答对，个体差异大。</p><div class="tableblock">
+      <div class="tabcap"><b>表 1</b>　二语听者在四档覆盖率下的事实理解</div>
+      <table>
+        <thead>
+          <tr>
+            <th>覆盖率</th>
+            <th>平均分</th>
+            <th>标准差</th>
+            <th>满分 10 分的人数</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="num">100%</td><td class="num">9.62</td><td class="num">0.70</td><td class="num">29</td></tr>
+          <tr><td class="num">98%</td><td class="num">8.22</td><td class="num">1.31</td><td class="num">8</td></tr>
+          <tr><td class="num">95%</td><td class="num">7.65</td><td class="num">1.29</td><td class="num">3</td></tr>
+          <tr><td class="num">90%</td><td class="num">7.35</td><td class="num">2.13</td><td class="num">5</td></tr>
+        </tbody>
+      </table>
+    </div><p>这四段是叙事，不是 15 秒的卡片。50 个词次里 1 个陌生词次就是 98%，5 个陌生词次就是 90%。短卡上，百分比和绝对个数会分开：90% 的 20 词次卡只有 2 个陌生词次，90% 的 80 词次卡有 8 个。精听要核对的是少数未掌握单元，所以资格同时写覆盖率下限和陌生单元数上限。</p><h3><span class="secnum">2.2</span>指标裁决</h3><p>Krashen 的输入假说把 i 说成当前能力、把 i+1 说成稍高一档的结构，但没有给出 i 的刻度。Lichtman 与 VanPatten 复述了这一点：i 没有定义，+1 也就无法测量。本文里的单轴步进是另一件事。一轮只推动三个轴中的一个：陌生单元数、声学层级或语速。另外两个留在当前带内。表 2 是七项提议和四项相邻方案的规格。合理性、可行性和必要性都落在「裁决」一列所采纳的规格里。</p><div class="pageno">— 2 —</div></div><div class="page"><div class="tableblock">
+      <div class="tabcap"><b>表 2</b>　指标裁决</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">指标</th>
+            <th>裁决</th>
+            <th style="text-align:left">规格</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="l">精听覆盖率 85%–92%</td><td class="c">改造</td><td class="l">覆盖率 ≥ 0.90，陌生单元数 1–3</td></tr>
+          <tr><td class="l">泛听覆盖率 95%–99%</td><td class="c">改造</td><td class="l">陌生单元数 ≤ 1 且属于精听新单元；覆盖率 ≥ 0.98</td></tr>
+          <tr><td class="l">陌生单元密度</td><td class="c">改造</td><td class="l">计未掌握的（序号，义项）个数</td></tr>
+          <tr><td class="l">语速</td><td class="c">改造</td><td class="l">摩拉/分与词/分分列，只和同单位的舒适语速比</td></tr>
+          <tr><td class="l">句长与句法</td><td class="c">改造</td><td class="l">记录句均学习单元数和最长句毫秒，第一版不设硬阈值</td></tr>
+          <tr><td class="l">声学层级</td><td class="c">保留</td><td class="l">0 录音棚慢速，1 录音棚常速，2 脚本对话，3 真实场景</td></tr>
+          <tr><td class="l">吞音与噪声自动检测</td><td class="c">砍掉</td><td class="l">声学层级由发布时的人工标注写入</td></tr>
+          <tr><td class="l">主题嵌入聚类</td><td class="c">改造</td><td class="l">同主题狂听使用当前池的 slug</td></tr>
+          <tr><td class="l">纯语素</td><td class="c">砍掉</td><td class="l">学习单元为词或语块，屈折仍用 form_id</td></tr>
+          <tr><td class="l">Jaccard 同构</td><td class="c">改造</td><td class="l">内容覆盖率 ≥ 0.70 时写入同构簇，助词不参与</td></tr>
+          <tr><td class="l">项目反应理论</td><td class="c">砍掉</td><td class="l">能力画像是分层级的滚动首听通过率</td></tr>
+          <tr><td class="l">Elo</td><td class="c">改造</td><td class="l">第一版不进入公式；日后仍输出同一组分桶通过率</td></tr>
+        </tbody>
+      </table>
+    </div><p>精听的 0.90 取自表 1 里仍有多数人能够作答的最低实验档，并用陌生单元数 3 个封住短卡上的绝对负担。85%–92% 作为精听目标带低于该实验的最低档，不采用。同构泛听对齐 98% 那一档：50 个词次中的 1 个陌生词次就是 0.98。这个陌生单元还必须是上一张精听卡刚刚引入的新单元，泛听才承担「再听一次」而不是「再开一个坑」。</p><p>语速的语种差异是实测的。教育系统信息学会 2023 年对《日本語能力試験公式問題集 第二集》课题理解的测量给出：N5 至 N1 的均值依次为 5.05、5.59、6.15、6.76、7.07 摩拉/秒，标准差约 0.9–1.1，各档有重叠。英语没有同等的官方词/分表。冷启动用的英语锚点是慢速 150 词/分、常速 180 词/分，只作同语种比较的起点。通过卡积累之后，舒适语速改为最近 10 张首听通过卡的中位数。</p><p>声学层级保留为四档人工标注。自然对话里的删音和弱读会让非母语听者大面积听漏，这是听辨研究里的稳定现象；自动把缩略或噪声分成可用的内容标签，现有英语检测的 F1 约 0.76，对象还是学习者自己的发音。发布作业不跑这个检测。主题也不再做向量聚类，因为池的 slug 已经是发布时写好的主题。</p><div class="pageno">— 3 —</div></div><div class="page"><h2><span class="secnum">3</span>学习单元与同构簇</h2><p>词条增加 <i>entry_kind</i>，取值为 <i>word</i>、<i>phrase</i>、<i>pattern</i>，默认 <i>word</i>，已有行不用改写。再增加全局 <i>ordinal</i>，快照里用这个整数，不用 UUID。语块是一个可点词元，词目是整段，例如「気をつけて」；出现表仍是一行，唯一键不变。句式写入单独的 <i>card_patterns</i>，不进入出现表，也不进入覆盖率。屈折继续用现有的 <i>form_id</i>。某个已掌握义项在某个形式上首听未通过，记为形式不稳。形式不稳的卡可以进入精听，排在仍有陌生单元的卡后面。</p><p>同构簇在发布作业里生成。内容词次先去掉助词和连词。内容覆盖率是候选卡的内容词次里、序号落在簇首内容集合中的比例。一张卡成为簇首之后，后来的卡在覆盖率不低于 0.70、语速单位相同、语速比在 0.90–1.15、声学层级相同的簇首里，加入覆盖率最高的一个。客户端只读簇编号。</p><p>软边界在客户端。精听通过的那一刻，当时未掌握的（序号，义项）记为这张种子的新单元。同构泛听卡必须与种子同簇、同声学层级，陌生单元数不超过 1，且每个陌生单元都属于这批新单元，语速与种子的比在 0.90–1.15。没有出现在泛听卡上的新单元留到下一轮精听。图 1 是这几层的关系。</p><figure>
+      <svg viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg" font-family="'Times New Roman', Georgia, 'WenQuanYi Micro Hei', 'Droid Sans Fallback', serif">
+        <rect width="640" height="300" fill="#fff"></rect>
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#111"></path></marker></defs>
+        <rect x="36" y="16" width="168" height="36" fill="#fff" stroke="#111"></rect>
+        <text x="120" y="38" text-anchor="middle" font-size="12">词 / 语块</text>
+        <rect x="236" y="16" width="168" height="36" fill="#f4f4f4" stroke="#111"></rect>
+        <text x="320" y="38" text-anchor="middle" font-size="12">句式</text>
+        <rect x="436" y="16" width="168" height="36" fill="#fff" stroke="#111" stroke-dasharray="4 3"></rect>
+        <text x="520" y="38" text-anchor="middle" font-size="12">池 slug</text>
+        <path d="M120 52 L120 78" stroke="#111" marker-end="url(#arr)"></path>
+        <path d="M320 52 L320 78" stroke="#111" marker-end="url(#arr)"></path>
+        <path d="M520 52 L520 168" stroke="#111" fill="none" marker-end="url(#arr)"></path>
+        <rect x="150" y="80" width="220" height="36" fill="#fff" stroke="#111" stroke-width="1.3"></rect>
+        <text x="260" y="102" text-anchor="middle" font-size="12">卡片画像</text>
+        <path d="M260 116 L260 142" stroke="#111" marker-end="url(#arr)"></path>
+        <rect x="150" y="144" width="220" height="36" fill="#f4f4f4" stroke="#111"></rect>
+        <text x="260" y="166" text-anchor="middle" font-size="12">同构簇</text>
+        <path d="M200 180 L110 210" stroke="#111" marker-end="url(#arr)"></path>
+        <path d="M260 180 L260 210" stroke="#111" marker-end="url(#arr)"></path>
+        <rect x="24" y="212" width="150" height="48" fill="#fff" stroke="#111" stroke-width="1.3"></rect>
+        <text x="99" y="232" text-anchor="middle" font-size="12">精听</text>
+        <text x="99" y="248" text-anchor="middle" font-size="10" fill="#333">陌生单元 1–3</text>
+        <rect x="190" y="212" width="150" height="48" fill="#fff" stroke="#111"></rect>
+        <text x="265" y="232" text-anchor="middle" font-size="12">同构泛听</text>
+        <text x="265" y="248" text-anchor="middle" font-size="10" fill="#333">陌生单元 ≤ 1</text>
+        <rect x="420" y="212" width="180" height="48" fill="#fff" stroke="#111"></rect>
+        <text x="510" y="232" text-anchor="middle" font-size="12">同主题狂听</text>
+        <text x="510" y="248" text-anchor="middle" font-size="10" fill="#333">目标声学层级</text>
+      </svg>
+      <div class="figcap"><b>图 1</b>　学习单元、同构簇与三路选片</div>
+    </figure><p>图 1 里句式进入卡片画像，不进入覆盖率，所以框用浅底。池的 slug 不经过同构簇，直接指向同主题狂听。同构泛听从同构簇来，并且只收下精听新单元范围内的那一个陌生单元。</p><div class="pageno">— 4 —</div></div><div class="page"><p>LingQ 对一篇材料展示的百分比是独特新词除以独特词。独特词比例随篇幅变动，看不出这批新词在词次里占多少。Lute 按渲染后的词次统计状态，多词术语算一个单位；长书只抽样若干页，因为全文计算过慢。卡片只有几十个词次，词次可以全算。卡片画像上的整数对就是这个全量词次，客户端用集合判断，不必在手机上重跑分词。</p><h2><span class="secnum">4</span>静态快照的体积与打分耗时</h2><p>测算日为 2026-12-16。播放页样本以仓库里的日语新闻卡为正文，按大约每 3.2 个字一个词元补上 62 条词表，单卡原始 21 083 字节，gzip 3 536 字节。在同一张卡上附加 UUID 列表后，gzip 为 3 872 字节；附加整数对后为 3 809 字节。20 张正文相同的卡合成一页时，播放页 gzip 7 117 字节，附上整数对后为 10 725 字节。正文重复时，增量主要来自整数对本身的熵。</p><p>选片不把这些整数对写回播放页。卡片画像使用可读字段名，每张卡 28–62 个整数对，再加 0–4 个句式序号。压缩用 Python 标准库 gzip 的默认级别。打分在 Node v22.24.0 上执行：已掌握集合 1 500 个序号，每张卡 50 次集合查询，200 次重复取平均。表 3 是结果。</p><div class="tableblock">
+      <div class="tabcap"><b>表 3</b>　卡片画像体积与选片耗时</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">对象</th>
+            <th>数量</th>
+            <th>原始字节</th>
+            <th>gzip 字节</th>
+            <th>耗时（毫秒）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="l">卡片画像</td><td class="num">500</td><td class="num">281 054</td><td class="num">71 370</td><td class="num">0.6</td></tr>
+          <tr><td class="l">卡片画像</td><td class="num">2 000</td><td class="num">1 119 232</td><td class="num">280 891</td><td class="num">2.5</td></tr>
+          <tr><td class="l">词表序号</td><td class="num">4 000</td><td class="num">156 001</td><td class="num">19 006</td><td class="num">—</td></tr>
+        </tbody>
+      </table>
+    </div><p>2 000 张卡的画像约 274 KB，序号表约 19 KB。客户端为每个池下载一次画像，在内存里完成资格判断，再按 <i>id</i> 去取原来的播放页。播放页的长缓存不因选片字段改变。<i>pickNext</i> 仍是没有合格卡时的退路，未读优先和回放顺序保持不变。</p><p>画像按 200 行分片，已封口的片长缓存，<i>match/latest.json</i> 短缓存，字段与现有的 <i>FeedLatest</i> 对齐。新发布的卡只重写尚未封口的那一片和指针文件。</p><h2><span class="secnum">5</span>冷启动、断层与对外等级</h2><p>新用户第一天的已知集合为空。自报四选一——刚开始、慢速能懂、常速能懂、对话能懂——只决定 8 张阶梯卡从哪一张开始，不写入已知集合。阶梯卡是普通已发布卡，序号 1 到 8，层级依次为两张慢速、两张慢速、两张常速、两张脚本对话。连续两张首听未通过即停止。舒适语速取最后一张通过卡的语速；一张都未通过时，日语取 303 摩拉/分，英语取 150 词/分。声学层级上限取最后一张通过卡的层级。</p><div class="pageno">— 5 —</div></div><div class="page"><p>已知集合不足 30 条时，不启用覆盖率门槛。选片在层级不超过上限的非阶梯卡里，取学习单元词次最少的一张。每通过一张，把该卡的（序号，义项）写入已知集合。满 30 条之后，启用精听、同构泛听和同主题狂听的资格。</p><p>对外等级由滚动通过率和舒适语速计算，不写回选片。层级 0 看最近 12 条，其余层级看最近 8 条。日语锚点是课题理解均值换算的每分钟摩拉数：慢速 303，常速 369，对话 406，自然 424。取满足条件的最高一档：样本不足为未定；层级 0 通过率低于 0.75 或语速低于慢速锚点为入门；层级 0 通过且语速达到慢速锚点为慢速可懂；层级 1 通过率不低于 0.75 且语速达到常速锚点为常速可懂；层级 2 通过率不低于 0.70 且语速达到对话锚点为对话可懂；层级 3 通过率不低于 0.70 且语速达到自然锚点为场景可懂。日语能力试验官网 2024 年的 CEFR 对照是含阅读的总分，本表的参照只用听力行为和语速。</p><p>断层是另一条记录。层级不超过 1 的最近 12 条首听通过率不低于 0.80，并且层级 3 的通过率不超过 0.50、样本至少 6 条，两条同时成立。图 2 把覆盖率和声学层级分成四块。精听落在低层级、仍有少量陌生单元的区域；同构泛听落在低层级、几乎没有陌生单元的区域；同主题狂听落在高层级、覆盖率已经够高的区域；高层级同时又有大量陌生单元的卡不选。</p><figure>
+      <svg viewBox="0 0 640 340" xmlns="http://www.w3.org/2000/svg" font-family="'Times New Roman', Georgia, 'WenQuanYi Micro Hei', 'Droid Sans Fallback', serif">
+        <rect width="640" height="340" fill="#fff"></rect>
+        <line x1="90" y1="270" x2="600" y2="270" stroke="#111"></line>
+        <line x1="90" y1="36" x2="90" y2="270" stroke="#111"></line>
+        <line x1="294" y1="36" x2="294" y2="270" stroke="#111" stroke-dasharray="6 4"></line>
+        <line x1="90" y1="153" x2="600" y2="153" stroke="#111" stroke-dasharray="6 4"></line>
+        <text x="300" y="30" font-size="10" fill="#111">覆盖率 0.95</text>
+        <text x="596" y="146" font-size="10" fill="#111" text-anchor="end">层级 2</text>
+        <g font-size="11" fill="#333">
+          <text x="100" y="58">不选</text>
+          <text x="470" y="58">同主题狂听</text>
+          <text x="100" y="258">精听</text>
+          <text x="470" y="258">同构泛听</text>
+        </g>
+        <g font-size="10" fill="#333" text-anchor="middle">
+          <text x="158" y="288">0.90</text>
+          <text x="294" y="288">0.95</text>
+          <text x="430" y="288">0.98</text>
+          <text x="566" y="288">1.00</text>
+        </g>
+        <text x="345" y="318" font-size="11" text-anchor="middle" fill="#111">覆盖率</text>
+        <text x="28" y="160" font-size="11" transform="rotate(-90 28 160)" text-anchor="middle" fill="#111">声学层级</text>
+        <g font-size="10" fill="#333" text-anchor="end">
+          <text x="82" y="274">0</text>
+          <text x="82" y="214">1</text>
+          <text x="82" y="157">2</text>
+          <text x="82" y="48">3</text>
+        </g>
+        <g fill="#111">
+          <circle cx="360" cy="246" r="4"></circle>
+        </g>
+        <g fill="#fff" stroke="#111" stroke-width="1.2">
+          <circle cx="498" cy="246" r="4"></circle>
+          <circle cx="566" cy="110" r="4"></circle>
+          <circle cx="158" cy="70" r="4"></circle>
+        </g>
+        <g font-size="10" fill="#111" text-anchor="middle">
+          <text x="360" y="238">甲 0.96</text>
+          <text x="498" y="238">乙 0.98</text>
+          <text x="566" y="100">丙 1.00</text>
+          <text x="158" y="62">堆叠 0.90</text>
+        </g>
+      </svg>
+      <div class="figcap"><b>图 2</b>　覆盖率与声学层级上的四块资格</div>
+    </figure><p>图 2 的纵轴自下而上是层级 0 到 3，横轴是覆盖率。甲在层级 0、覆盖率 0.96，落在精听。乙在层级 0、覆盖率 0.98，落在同构泛听。丙在层级 2、覆盖率 1.00，落在同主题狂听。左上的点覆盖率只有 0.90 且层级为 3，两个轴同时偏难，本轮不选。断层成立时，丙若处在层级 3，会临时改到层级 2 的位置再判断，层级 3 的点留在不选。</p><div class="pageno">— 6 —</div></div><div class="page"><p>一个可复核的例子：舒适语速 375 摩拉/分，最近 12 张录音棚卡首听通过 11 张，通过率 0.92；最近 8 张真实场景卡通过 3 张，通过率 0.38。断层成立。层级 2 最近 8 张通过率 0.72，已稳定到层级 2，未修正的目标层级是 3，修正后是 2。对外等级因舒适语速超过常速锚点 369、又未到对话锚点 406，停在常速可懂。下一张同主题狂听是同一池、层级 2、覆盖率不低于 0.95 的卡。层级 3 的卡不进入这一轮。</p><h2><span class="secnum">6</span>一轮里的三张卡</h2><p>一轮的顺序是一张精听、至多两张同构泛听、一张同主题狂听。某一拍没有合格卡就跳过，最后仍可退回今天的 <i>pickNext</i>。精听的排序键是：仍有陌生单元的卡先于纯形式不稳的卡，陌生单元数离 2 更近的优先，语速比离 1 更近的优先，<i>seq</i> 更大的优先。同构泛听优先仍带着那一个新单元的卡。同主题狂听优先覆盖率更高的卡。</p><p>下面的交互块用三张固定卡演示资格，打印时这块不出现，默认结果写在这里。已掌握序号为 1–12、舒适语速 280 摩拉/分、层级上限为 1 时：甲有 48 个词次，其中序号 13 和 14 各出现 1 次，覆盖率 0.96，陌生单元 2 个，语速 280，进入精听；乙有 50 个词次，只多出序号 13 一次，覆盖率 0.98，这一个陌生单元属于甲的新单元，语速 310 与甲的比是 1.11，进入同构泛听；丙的 40 个词次全部落在序号 1–4，覆盖率 1.00，声学层级 2，语速 290。上限为 1 时丙不进入同主题狂听；上限拨到 2 且 290 与舒适语速的比落在 0.85–1.05 时，丙进入同主题狂听。已掌握序号到 14 时甲不再有陌生单元，这一轮没有精听种子，乙和丙也随之没有资格。</p><figure class="interactive">
+      <div class="interactive-body">
+        <div class="row"><span>已掌握到的序号</span><span class="val" id="kv">12</span></div>
+        <input id="k" type="range" min="4" max="16" step="1" value="12">
+        <div class="row"><span>舒适语速</span><span class="val" id="sv">280 摩拉/分</span></div>
+        <input id="s" type="range" min="220" max="460" step="5" value="280">
+        <div class="row"><span>声学层级上限</span><span class="val" id="cv">1</span></div>
+        <input id="c" type="range" min="0" max="3" step="1" value="1">
+        <div id="out"><div>甲　覆盖率 0.96　陌生单元 2　精听　分 1000</div><div>乙　覆盖率 0.98　陌生单元 1　同构泛听　分 989</div><div>丙　覆盖率 1.00　陌生单元 0　不选</div></div>
+      </div>
+      <div class="figcap"><b>图 3</b>　三张候选卡的资格</div>
+    </figure><div class="pageno">— 7 —</div></div><div class="page"><div class="references">
+    <h2><span class="secnum">7</span>参考文献</h2>
+    <div class="ref">[1] van Zeeland, H., &amp; Schmitt, N. (2013). Lexical coverage in L1 and L2 listening comprehension: The same or different from reading comprehension? Applied Linguistics, 34(4), 457–479.</div>
+    <div class="ref">[2] Nation, I. S. P. (2006). How large a vocabulary is needed for reading and listening? The Canadian Modern Language Review, 63(1), 59–82.</div>
+    <div class="ref">[3] Nation, I. S. P. (2013). Learning Vocabulary in Another Language (2nd ed.). Cambridge University Press. 听力与口语一章。</div>
+    <div class="ref">[4] Webb, S. (2021). Research investigating lexical coverage and lexical profiling: What we know, what we don’t know, and what needs to be examined. Reading in a Foreign Language, 33(2), 278–293.</div>
+    <div class="ref">[5] Bonk, W. J. (2000). Second language lexical knowledge and listening comprehension. International Journal of Listening, 14(1), 14–31.</div>
+    <div class="ref">[6] Lichtman, K., &amp; VanPatten, B. (2021). Was Krashen right? Forty years later. Foreign Language Annals, 54(2), 283–305.</div>
+    <div class="ref">[7] Krashen, S. D. (1982). Principles and Practice in Second Language Acquisition. Pergamon.</div>
+    <div class="ref">[8] 教育系统信息学会第 48 回全国大会 (2023). 日本語能力試験・聴解の発話速度分析と発話速度評価サービスの開発. 课题理解，公式问题集第二集，N5–N1 均值 5.05–7.07 摩拉/秒。</div>
+    <div class="ref">[9] Japan Foundation. (2024). Indication of the CEFR level for reference. 日本语能力试验官网。该对照使用的是含阅读的总分。</div>
+    <div class="ref">[10] Pelánek, R. (2016). Applications of the Elo rating system in adaptive educational systems. Computers &amp; Education, 98, 169–179.</div>
+    <div class="ref">[11] Lute 手册. The stats calculation. https://luteorg.github.io/lute-manual/usage/books/stats.html 词次按渲染结果统计，长文本抽样。</div>
+    <div class="ref">[12] LingQ 论坛 (2023). Percent new words is not coverage. 产品显示的是独特新词与独特词之比。</div>
+  </div><div class="pageno">— 8 —</div></div></body></html>

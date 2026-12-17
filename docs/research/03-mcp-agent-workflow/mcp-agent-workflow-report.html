@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{TITLE}}</title>
+<style>
+  :root{
+    --paper:#ffffff;
+    --canvas:#e9e9e9;
+    --ink:#111111;
+    --ink-soft:#333333;
+    --ink-faint:#6b6b6b;
+    --rule:#111111;
+    --rule-soft:#c8c8c8;
+    --wash:#f4f4f4;
+  }
+
+  *{box-sizing:border-box;margin:0;padding:0;}
+
+  body{
+    font-family:"Source Serif 4","Iowan Old Style","Charter",Georgia,"Times New Roman",
+      "Songti SC","Source Han Serif SC","Noto Serif CJK SC",serif;
+    background:var(--canvas);
+    color:var(--ink);
+    font-size:15px;
+    line-height:1.85;
+    -webkit-font-smoothing:antialiased;
+    padding:40px 20px 64px;
+  }
+
+  /* ── A4 sheet ── */
+  .page{
+    width:210mm;
+    min-height:297mm;
+    margin:0 auto;
+    background:var(--paper);
+    padding:22mm 20mm 18mm;
+    box-shadow:0 1px 2px rgba(0,0,0,.06),0 12px 32px rgba(0,0,0,.08);
+    position:relative;
+  }
+
+  /* ── Title block ── */
+  .masthead{ text-align:center; }
+  .eyebrow{
+    font-size:10.5px; letter-spacing:.24em; text-transform:uppercase;
+    color:var(--ink-faint); margin-bottom:18px;
+  }
+  .title{
+    font-size:25px; font-weight:700; line-height:1.45; letter-spacing:.01em;
+    text-align:center; margin-bottom:10px;
+  }
+  .title-en{
+    font-size:14px; font-style:italic; color:var(--ink-soft);
+    line-height:1.6; margin:0 auto 18px; max-width:150mm;
+  }
+  .authors{ font-size:14.5px; margin-bottom:6px; }
+  .affiliation{ font-size:12px; color:var(--ink-faint); line-height:1.7; }
+  .corr{ font-size:11.5px; color:var(--ink-faint); margin-top:10px; }
+  .masthead-rule{
+    border:0; border-top:1.4px solid var(--rule);
+    margin:22px 0 0;
+  }
+
+  /* ── Abstract ── */
+  .abstract{
+    margin:24px 10mm 8px;
+    font-size:13.5px;
+    line-height:1.9;
+    text-align:justify;
+  }
+  .abstract .lbl{ font-weight:700; letter-spacing:.08em; margin-right:.4em; }
+  .abstract.en{ font-size:12.5px; margin-top:14px; color:var(--ink-soft); }
+  .keywords{
+    margin:10px 10mm 0; font-size:12.5px; line-height:1.8; color:var(--ink-soft);
+  }
+  .keywords b{ font-weight:700; color:var(--ink); }
+
+  /* ── Sections ── */
+  h2{
+    font-size:16.5px; font-weight:700; margin:34px 0 12px; text-align:left;
+  }
+  h2 .secnum{ display:inline-block; min-width:2.1em; }
+  h3{ font-size:14.5px; font-weight:700; margin:22px 0 8px; }
+  h3 .secnum{ margin-right:.5em; }
+  p{ margin-bottom:2px; text-align:justify; text-indent:2em; }
+  p.noindent{ text-indent:0; }
+  .lead{ text-indent:0; }
+
+  /* ── Figures ── */
+  figure{ margin:22px 0 10px; page-break-inside:avoid; }
+  figure svg{ display:block; width:100%; height:auto; }
+  .figcap{
+    font-size:12.5px; text-align:center; color:var(--ink-soft);
+    margin-top:8px; line-height:1.6;
+  }
+  .figcap b{ font-weight:700; color:var(--ink); }
+
+  /* ── Interactive (screen only) ── */
+  .interactive-body{
+    border:1px solid var(--rule); background:var(--paper);
+    padding:16px 18px; font-size:13px;
+  }
+  .interactive-body input[type="range"]{ width:100%; margin:10px 0; }
+  .interactive-body .row{ display:flex; gap:10px; flex-wrap:wrap; align-items:baseline; }
+  .interactive-body .val{
+    font-variant-numeric:tabular-nums; font-weight:700;
+  }
+  @media print{ .interactive{ display:none; } }
+
+  /* ── Tables (booktabs) ── */
+  .tableblock{ margin:20px 0 10px; page-break-inside:avoid; }
+  .tabcap{
+    font-size:12.5px; text-align:center; margin-bottom:6px; color:var(--ink-soft);
+  }
+  .tabcap b{ font-weight:700; color:var(--ink); }
+  table{
+    width:100%; border-collapse:collapse;
+    border-top:1.6px solid var(--rule); border-bottom:1.6px solid var(--rule);
+    font-size:12.5px;
+  }
+  thead th{
+    font-weight:700; text-align:center; padding:6px 8px;
+    border-bottom:1px solid var(--rule); line-height:1.5;
+  }
+  td{ padding:5.5px 8px; border:0; line-height:1.6; }
+  td.l{ text-align:left; } td.c{ text-align:center; } td.r{ text-align:right; }
+  td.num{ text-align:right; font-variant-numeric:tabular-nums; }
+
+  /* ── References ── */
+  .references{ margin-top:34px; }
+  .references h2{ margin-bottom:10px; }
+  .ref{
+    font-size:11.5px; line-height:1.75; margin-bottom:5px;
+    padding-left:2.2em; text-indent:-2.2em; text-align:left; color:var(--ink-soft);
+  }
+
+  /* ── Footnote ── */
+  .footnote{
+    margin-top:36px; border-top:1px solid var(--rule-soft); padding-top:8px;
+    font-size:10.5px; line-height:1.7; color:var(--ink-faint); text-indent:0;
+  }
+  .pageno{
+    position:absolute; bottom:9mm; left:0; right:0; text-align:center;
+    font-size:11px; color:var(--ink-faint); letter-spacing:.1em;
+  }
+
+  /* ── Print ── */
+  @page{ size:A4; margin:18mm 20mm; }
+  @media print{ .page{ break-after:page; } .page:last-of-type{ break-after:auto; } }
+  @media print{
+    body{ background:#fff; padding:0; }
+    .page{ width:auto; min-height:0; margin:0; padding:0; box-shadow:none; }
+    .pageno{ display:none; }
+  }
+
+  @media (max-width:700px){
+    body{ padding:0; }
+    .page{ width:100%; padding:24px 18px 32px; box-shadow:none; }
+    .abstract,.keywords{ margin-left:0; margin-right:0; }
+    .title{ font-size:20px; }
+  }
+</style>
+</head>
+<body>
+
+
+
+
+<div class="page"><header class="masthead">
+    <h1 class="title">ListenFeed 的双向 Agent 工作流、门禁与音频账单</h1>
+    <div class="authors">ListenFeed 专题三</div>
+    <hr class="masthead-rule">
+  </header><div class="abstract">
+    <span class="lbl">摘要</span>ListenFeed 的 <code>POST /mcp</code> 现为协议 2025-03-26，代码注册 11 个工具；作答记录在浏览器本地，不在数据库。双向闭环为学习者数据单设范围，Agent 每个簇读取一份硬顶 1800 token 的生产简报，卡片先以 reviewing 写入，本地门禁通过后再发布。个人基准食谱将每月母卡音频定为 13 分钟，学习杠杆为 12.9，推荐配比下月账单 1.05 元。100 人与 1000 人共享池的项目月账单为 2.42 元与 13.5 元。同构分钟改走豆包音频生成模型 1.0 时，单用户月成本为 65.3 元。
+  </div><div class="keywords"><b>关键词：</b>模型上下文协议；生产简报；质量门禁；语音合成；学习杠杆</div><h2><span class="secnum">1</span>现有端点</h2><p>端点为 <code>POST /mcp</code>，协议版本 2025-03-26，正文为 JSON-RPC 2.0。线上地址 <code>https://listenfeed-api.167581103a.workers.dev/mcp</code>。令牌前缀 <code>lf_tok_</code>。范围四项：<code>private:read</code>、<code>private:write</code>、<code>public:write</code>、<code>public:publish</code>。签发时会强制带上 <code>private:read</code>，公共范围仅 owner 可签。</p><p>代码中的工具是 <code>list_pools</code>、<code>create_pool</code>、<code>update_pool</code>、<code>delete_pool</code>、<code>create_audio_upload</code>、<code>upsert_card</code>、<code>get_card</code>、<code>lookup_vocab</code>、<code>get_vocab_occurrences</code>、<code>publish_pool</code>、<code>archive_card</code>。<code>docs/mcp.md</code> 写了其中八个。资源为 <code>listenfeed://templates</code> 与 <code>listenfeed://pools</code>。音频预签名 PUT 的有效期为 15 分钟。同一 <code>externalId</code> 再次写入会覆盖原卡。<code>autoPublish</code> 缺省为真。</p><p>作答存放在浏览器键 <code>listenfeed.practice.v1</code>，最多 500 张卡，超出后剪到 400 张。词条倒排 <code>vocab_occurrences</code> 记录内容出现位置，不记录对错。因此服务端目前给不出学习者画像。导入校验 <code>validateImportItem</code> 要求逐句精听带有成对的 <code>startMs</code> 与 <code>endMs</code>，并限制 CEFR 等级；<code>proficiency</code> 只要求是字符串。</p><h2><span class="secnum">2</span>双向契约</h2><p>生产简报是 <code>get_generation_brief</code> 返回的 JSON，服务端以 Unicode 码点数除以 2 估算 token，硬顶 1800。目标词最多 16 条，避开框架最多 8 条，最近的簇最多 5 条。冷启动时调用方用 <code>focus</code> 传入至多 8 个词。3000 个已学词按每词 15 token 估算约 45000 token，不进入简报。<code>get_learner_snapshot</code> 只返回计数、等级与 <code>coldStart</code>。<code>list_weak_units</code> 最多 16 条。</p><div class="pageno">— 1 —</div></div><div class="page"><p>学习者范围与内容范围分开。<code>learner:read</code> 读取简报与计数，<code>learner:write</code> 写入作答事件，单次最多 50 条，相同 <code>eventId</code> 不重复计数，事件不含自由文本。内容 Agent 持有 <code>private:read</code>、<code>private:write</code>、<code>learner:read</code>。公共发布令牌只持有 <code>public:write</code> 与 <code>public:publish</code>。簇的步骤记在一行运行记录里，阶段从 <code>brief</code> 到 <code>published</code>。编排在本地，不在 Worker 内排队。</p><p>簇内编号固定：母卡 <code>{clusterId}.mother</code>，同构卡 <code>{clusterId}.iso.{n}</code>，主题卡 <code>{clusterId}.theme.{n}</code>。母卡是一分钟量级、带句级时间与练习的精听卡；同构卡共用语法框架；主题卡是同一主题的另一段场景。PUT 失败或超过 15 分钟时，用同一 <code>sha256</code> 重新申请上传。<code>AUDIO_NOT_UPLOADED</code> 的 <code>retryable</code> 为真。簇写入的 <code>autoPublish</code> 缺省为假，门禁通过后调用 <code>publish_pool</code>。读路径与写路径见图 1。</p><figure>
+      <svg viewBox="0 0 640 248" xmlns="http://www.w3.org/2000/svg" font-family="'Times New Roman', Georgia, serif">
+        <rect width="640" height="248" fill="#fff"></rect>
+        <defs>
+          <marker id="arrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0 0 L10 5 L0 10 z" fill="#111"></path>
+          </marker>
+        </defs>
+        <text x="8" y="16" font-size="10" fill="#333">读</text>
+        <rect x="36" y="24" width="130" height="40" fill="#fff" stroke="#111"></rect>
+        <text x="101" y="48" text-anchor="middle" font-size="12">learner:read</text>
+        <path d="M166 44 L188 44" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <rect x="194" y="24" width="168" height="40" fill="#f4f4f4" stroke="#111"></rect>
+        <text x="278" y="42" text-anchor="middle" font-size="12">生产简报</text>
+        <text x="278" y="56" text-anchor="middle" font-size="10" fill="#333">≤ 1800 token</text>
+        <path d="M362 44 L384 44" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <rect x="390" y="24" width="210" height="40" fill="#fff" stroke="#111"></rect>
+        <text x="495" y="48" text-anchor="middle" font-size="12">簇剧本 · 固定 externalId</text>
+        <path d="M495 64 L495 82" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <rect x="150" y="86" width="340" height="34" fill="#fff" stroke="#111" stroke-dasharray="4 3"></rect>
+        <text x="320" y="107" text-anchor="middle" font-size="11">母卡 Seed-TTS 3.0　同构 Kokoro-82M</text>
+        <path d="M320 120 L320 136" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <text x="8" y="132" font-size="10" fill="#333">写</text>
+        <rect x="28" y="142" width="108" height="40" fill="#fff" stroke="#111"></rect>
+        <text x="82" y="160" text-anchor="middle" font-size="11">申请上传</text>
+        <text x="82" y="174" text-anchor="middle" font-size="10" fill="#333">15 分钟</text>
+        <path d="M136 162 L150 162" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <rect x="156" y="142" width="100" height="40" fill="#fff" stroke="#111"></rect>
+        <text x="206" y="166" text-anchor="middle" font-size="11">PUT 音频</text>
+        <path d="M256 162 L270 162" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <rect x="276" y="142" width="112" height="40" fill="#fff" stroke="#111"></rect>
+        <text x="332" y="166" text-anchor="middle" font-size="11">reviewing</text>
+        <path d="M388 162 L402 162" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <rect x="408" y="142" width="96" height="40" fill="#f4f4f4" stroke="#111"></rect>
+        <text x="456" y="166" text-anchor="middle" font-size="11">本地门禁</text>
+        <path d="M504 162 L518 162" stroke="#111" stroke-width="1" marker-end="url(#arrA)"></path>
+        <rect x="524" y="142" width="100" height="40" fill="#fff" stroke="#111" stroke-width="1.3"></rect>
+        <text x="574" y="166" text-anchor="middle" font-size="11">发布快照</text>
+        <rect x="150" y="198" width="340" height="32" fill="#fff" stroke="#111" stroke-dasharray="4 3"></rect>
+        <text x="320" y="218" text-anchor="middle" font-size="11">作答事件只更新计数，供下一份简报</text>
+        <path d="M150 214 L18 214 L18 44 L36 44" stroke="#111" stroke-width="1" fill="none" marker-end="url(#arrA)"></path>
+      </svg>
+      <div class="figcap"><b>图 1</b>　生产简报、簇写入与作答回写</div>
+    </figure><p>图 1 的读路径使用 <code>learner:read</code>。写路径沿用现有的上传与覆盖语义，发布发生在门禁之后。作答经 <code>learner:write</code> 回到计数，下一份简报仍受 1800 token 限制。提示词 <code>produce_cluster</code> 由人在宿主中点名，顺序是读运行记录、读简报、写剧本、查词、上传、门禁、发布。</p><h2><span class="secnum">3</span>门禁</h2><p>门禁跑在本地，读取卡片 JSON 与音频文件。Worker 不执行语音识别。公共池在运行记录进入 <code>qa</code> 之前保持 <code>reviewing</code>。句时间必须成对、单调，末行 <code>endMs</code> 不超过 <code>durationMs</code> 加 200 毫秒，相邻重叠不超过 200 毫秒。母卡的日语 ASR 与剧本的字符错误率超过 8% 时不发布。字符错误率是去空白后的编辑距离除以剧本字数。含数字或长音符号的行，ASR 文本需含相同数字串与相同个数的「ー」。</p><div class="pageno">— 2 —</div></div><div class="page"><p>挖空的答案必须在选项中；至少一个干扰项与答案的平假名编辑距离不大于 2；选项文本不等于该空的译文。公共池缺读音则该空不通过。等级 <code>proficiency</code> 为空或取 <code>N1</code> 至 <code>N5</code>。高出卡片等级两档及以上的内容词，公共池占比大于 15% 时不发布，私人池大于 30% 时不发布。同构卡与母卡内容词的 Jaccard 系数大于 0.85 时不发布；介于 0.60 与 0.85 时保持 <code>reviewing</code>，作者听过再发布。同构卡按簇编号哈希抽取 10% 做 ASR。词级时间戳不作为发布条件，卡片契约仍是行级时间。</p><p>时间以合成引擎的句时间或假名读音上的强制对齐为准，ASR 文本不回写剧本。两套时间都存在且行界差的中位数大于 300 毫秒时，卡片保持 <code>reviewing</code>。WhisperX 在 24 段各一分钟的日语 TEDx 字幕上平均误差 324 毫秒，终点落在 300 毫秒以内的比例为 37%，因此不作为日语精听的时间源。英文 TIMIT 上 stable-ts 的词界平均绝对误差为 77.5 毫秒，高于同表的 WhisperX（46.9 毫秒）与 MMS（37.5 毫秒）。aeneas 在一组 20 句演示里的日语终点中位误差为 3.66 秒。这三项都不进入门禁的时间源。对齐算力按英文 TIMIT 上 WhisperX 的 RTF 0.033 估算，一分钟音频约两秒 GPU，不单列进月账单。</p><div class="tableblock">
+      <div class="tabcap"><b>表 1</b>　新增工具与门禁裁决</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">名称</th>
+            <th>裁决</th>
+            <th style="text-align:left">契约</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="l">get_generation_brief</td>
+            <td class="c">保留</td>
+            <td class="l">硬顶 1800 token，目标词 ≤ 16</td>
+          </tr>
+          <tr>
+            <td class="l">get_learner_snapshot</td>
+            <td class="c">改造</td>
+            <td class="l">只返回计数与 coldStart</td>
+          </tr>
+          <tr>
+            <td class="l">list_weak_units</td>
+            <td class="c">保留</td>
+            <td class="l">最多 16 条</td>
+          </tr>
+          <tr>
+            <td class="l">put_learner_events</td>
+            <td class="c">保留</td>
+            <td class="l">单次 ≤ 50，eventId 幂等</td>
+          </tr>
+          <tr>
+            <td class="l">整份词表进入提示词</td>
+            <td class="c">砍掉</td>
+            <td class="l">3000 词约 45000 token</td>
+          </tr>
+          <tr>
+            <td class="l">母卡字符错误率</td>
+            <td class="c">保留</td>
+            <td class="l">大于 8% 不发布</td>
+          </tr>
+          <tr>
+            <td class="l">同构 Jaccard</td>
+            <td class="c">改造</td>
+            <td class="l">&gt; 0.85 硬拦；0.60–0.85 留审</td>
+          </tr>
+          <tr>
+            <td class="l">词级时间戳</td>
+            <td class="c">砍掉</td>
+            <td class="l">发布只要求行级时间</td>
+          </tr>
+          <tr>
+            <td class="l">模型充当裁判</td>
+            <td class="c">砍掉</td>
+            <td class="l">门禁只做可重复的规则</td>
+          </tr>
+          <tr>
+            <td class="l">17–21 倍杠杆</td>
+            <td class="c">改造</td>
+            <td class="l">规划用基准 12.9</td>
+          </tr>
+        </tbody>
+      </table>
+    </div><p>表 1 的「保留」表示工具或阈值进入契约，「改造」表示缩小返回或改默认值，「砍掉」表示不实现。Jaccard 系数是两边内容词交集与并集的比。8% 的字符错误率使已发表日语 CER 为 18.79% 的系统过不了母卡。</p><div class="pageno">— 3 —</div></div><div class="page"><h2><span class="secnum">4</span>供给与账单</h2><p>学习杠杆是月学习分钟除以月母卡音频分钟。个人三档把母卡音频固定为 13 分钟。精听学习分钟等于循环倍数乘以 13。泛听学习分钟等于收听倍数乘以同构音频与主题音频之和。基准档循环 6 倍、同构 4 倍、主题 2 倍、收听 1.15 倍，精听学习 78 分钟，泛听学习 89.7 分钟，合计 167.7 分钟，杠杆 12.9。保守档杠杆 6.0，乐观档 23.6。明细见表 2。</p><p>「每月精听 45 分钟、泛听 225 分钟」合计 270 分钟。母卡仍为 13 分钟时总杠杆为 20.8，靠近乐观档；其中精听只有 3.5 倍句循环，低于基准的 6 倍。270 分钟里的大部分来自每分钟母卡再配约 15 分钟其他音频。基准食谱把精听学习放在 78 分钟、泛听学习放在 90 分钟。推荐配比下三档的付费分钟都是这 13 分钟母卡，月账单同为 1.05 元。杠杆从 6.0 升到 23.6 不增加合成费用。</p><div class="tableblock">
+      <div class="tabcap"><b>表 2</b>　三档学习杠杆（母卡音频每月 13 分钟）</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">档</th>
+            <th>循环</th>
+            <th>同构</th>
+            <th>主题</th>
+            <th>精听学习</th>
+            <th>泛听学习</th>
+            <th>学习杠杆</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="l">保守</td>
+            <td class="num">4</td>
+            <td class="num">2</td>
+            <td class="num">0</td>
+            <td class="num">52</td>
+            <td class="num">26</td>
+            <td class="num">6.0</td>
+          </tr>
+          <tr>
+            <td class="l">基准</td>
+            <td class="num">6</td>
+            <td class="num">4</td>
+            <td class="num">2</td>
+            <td class="num">78</td>
+            <td class="num">90</td>
+            <td class="num">12.9</td>
+          </tr>
+          <tr>
+            <td class="l">乐观</td>
+            <td class="num">8</td>
+            <td class="num">6</td>
+            <td class="num">6</td>
+            <td class="num">104</td>
+            <td class="num">203</td>
+            <td class="num">23.6</td>
+          </tr>
+        </tbody>
+      </table>
+    </div><p>表 2 的学习分钟已四舍五入。基准泛听的精确值是 1.15 × 78 = 89.7，乐观是 1.3 × 156 = 202.8。主题音频来自用户已有权持有的文件。没有这类文件时主题倍数为 0，基准杠杆变为 10.6。</p><p>日语母卡用豆包语音合成模型 3.0。学习语速按每分钟 300 个显示字符、其中 35% 为汉字：计费字符 = 300 × 1.35 = 405，后付费 1.5 元/万计费字符，合 0.061 元/分钟。同构卡用 Kokoro-82M，Apache-2.0，本地 CPU，单价按 0 计。豆包音频生成模型 1.0 为 1 元/分钟，默认 0 分钟，个人每月最多 10 分钟。公共池不使用 VOICEVOX：各声库要求署名，公共快照没有稳定的署名位。外部节目切片不进入公共桶。生成分钟的 20% 为母卡、80% 为同构卡。</p><div class="pageno">— 4 —</div></div><div class="page"><div class="tableblock">
+      <div class="tabcap"><b>表 3</b>　合成引擎与对齐方案</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">方案</th>
+            <th style="text-align:left">日语依据</th>
+            <th>元/分钟</th>
+            <th>裁决</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="l">Seed-TTS 3.0</td>
+            <td class="l">后付费 1.5 元/万计费字符</td>
+            <td class="num">0.061</td>
+            <td class="c">母卡</td>
+          </tr>
+          <tr>
+            <td class="l">Seed-Audio 1.0</td>
+            <td class="l">后付费按原始时长</td>
+            <td class="num">1.00</td>
+            <td class="c">上限 10 分钟</td>
+          </tr>
+          <tr>
+            <td class="l">Azure Neural</td>
+            <td class="l">15 美元/百万字符</td>
+            <td class="num">0.032</td>
+            <td class="c">价格对照</td>
+          </tr>
+          <tr>
+            <td class="l">ElevenLabs v4</td>
+            <td class="l">0.08 美元/千字符</td>
+            <td class="num">0.173</td>
+            <td class="c">不进默认</td>
+          </tr>
+          <tr>
+            <td class="l">Kokoro-82M</td>
+            <td class="l">Apache-2.0，CPU 可朗读</td>
+            <td class="num">0</td>
+            <td class="c">同构卡</td>
+          </tr>
+          <tr>
+            <td class="l">CosyVoice 2</td>
+            <td class="l">CER 18.79%</td>
+            <td class="num">0</td>
+            <td class="c">砍掉</td>
+          </tr>
+          <tr>
+            <td class="l">WhisperX 日语</td>
+            <td class="l">平均误差 324 ms</td>
+            <td class="num">0</td>
+            <td class="c">不做时间源</td>
+          </tr>
+          <tr>
+            <td class="l">aeneas 日语</td>
+            <td class="l">终点中位 3.66 s</td>
+            <td class="num">0</td>
+            <td class="c">砍掉</td>
+          </tr>
+        </tbody>
+      </table>
+    </div><p>表 3 的元/分钟按日语学习语速 300 显示字符折算，汇率 7.2。Azure 与 ElevenLabs 没有放进默认配比：本仓库没有听辨实验，母卡仍用已按字符计价、且支持日语语言代码的 Seed-TTS 3.0。<code>gpt-4o-mini-tts</code> 的厂商估计约 0.015 美元/分钟，页面标为弃用，下线日为 2027-01-06，不接入。CosyVoice 2 的日语 CER 高于母卡门禁的 8%。</p><p>共享池的母卡产量不随人数线性增加：1 人 13 分钟，2–100 人 30 分钟，101–1000 人 60 分钟。剧本按每母卡分钟 0.02 元估算（1800 token 输入、3500 token 输出，小模型 0.15 与 0.60 美元/百万 token）。1000 人每人 90 MB 私人音频时，R2 超出免费 10 GB 的 80 GB 合 8.64 元。Workers 与 Neon 在公共音频直出 R2、数据库可缩到零的形态下记 0。单用户月成本见图 2，项目账单见表 4。</p><figure>
+      <svg viewBox="0 0 640 280" xmlns="http://www.w3.org/2000/svg" font-family="'Times New Roman', Georgia, serif">
+        <rect width="640" height="280" fill="#fff"></rect>
+        <line x1="86" y1="228" x2="610" y2="228" stroke="#111"></line>
+        <line x1="86" y1="36" x2="86" y2="228" stroke="#111"></line>
+        <g stroke="#999" stroke-width=".7" stroke-dasharray="3 4">
+          <line x1="86" y1="164" x2="610" y2="164"></line>
+          <line x1="86" y1="100" x2="610" y2="100"></line>
+          <line x1="86" y1="36" x2="610" y2="36"></line>
+        </g>
+        <g font-size="10" fill="#333" text-anchor="end">
+          <text x="78" y="232">0</text>
+          <text x="78" y="168">0.4</text>
+          <text x="78" y="104">0.8</text>
+          <text x="78" y="40">1.2</text>
+        </g>
+        <text x="22" y="132" font-size="10.5" fill="#333" transform="rotate(-90 22 132)" text-anchor="middle">单用户月成本（元）</text>
+        <rect x="154" y="60" width="40" height="168" fill="#111"></rect>
+        <rect x="206" y="60" width="40" height="168" fill="#fff" stroke="#111" stroke-width="1.2"></rect>
+        <rect x="324" y="224" width="40" height="4" fill="#111"></rect>
+        <rect x="376" y="60" width="40" height="168" fill="#fff" stroke="#111" stroke-width="1.2"></rect>
+        <rect x="494" y="226" width="40" height="2" fill="#111"></rect>
+        <rect x="546" y="60" width="40" height="168" fill="#fff" stroke="#111" stroke-width="1.2"></rect>
+        <g font-size="10" fill="#111" text-anchor="middle">
+          <text x="174" y="52">1.05</text>
+          <text x="226" y="52">1.05</text>
+          <text x="344" y="216">0.024</text>
+          <text x="396" y="52">1.05</text>
+          <text x="514" y="216">0.014</text>
+          <text x="566" y="52">1.05</text>
+        </g>
+        <g font-size="11" fill="#111" text-anchor="middle">
+          <text x="200" y="248">1 人</text>
+          <text x="370" y="248">100 人</text>
+          <text x="540" y="248">1000 人</text>
+        </g>
+        <text x="350" y="270" font-size="10.5" fill="#333" text-anchor="middle">用户规模</text>
+        <rect x="360" y="12" width="12" height="8" fill="#111"></rect>
+        <text x="376" y="20" font-size="10" fill="#333">共享池</text>
+        <rect x="460" y="12" width="12" height="8" fill="#fff" stroke="#111"></rect>
+        <text x="476" y="20" font-size="10" fill="#333">按人代付</text>
+      </svg>
+      <div class="figcap"><b>图 2</b>　推荐配比下的单用户月成本</div>
+    </figure><div class="pageno">— 5 —</div></div><div class="page"><p>图 2 的纵轴从 0 到 1.2 元，对应推荐配比：母卡走 Seed-TTS 3.0，同构走本地 Kokoro。共享池在 100 人与 1000 人处的柱接近横轴，标注为 0.024 元与 0.014 元。按人代付时每人仍是 1.05 元。同构改走 Seed-Audio 后单用户为 65.3 元，是本图上限的 54 倍，因此列在表 4，不画进同一纵轴。</p><div class="tableblock">
+      <div class="tabcap"><b>表 4</b>　项目月账单与单用户月成本（元）</div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:left">规模</th>
+            <th>共享池项目</th>
+            <th>共享池单用户</th>
+            <th>Seed-Audio 代付单用户</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="l">1 人</td>
+            <td class="num">1.05</td>
+            <td class="num">1.05</td>
+            <td class="num">65.3</td>
+          </tr>
+          <tr>
+            <td class="l">100 人</td>
+            <td class="num">2.42</td>
+            <td class="num">0.024</td>
+            <td class="num">65.3</td>
+          </tr>
+          <tr>
+            <td class="l">1000 人</td>
+            <td class="num">13.5</td>
+            <td class="num">0.014</td>
+            <td class="num">65.3</td>
+          </tr>
+        </tbody>
+      </table>
+    </div><p>表 4 的 1.05 元 = 13 × 0.06075 + 13 × 0.02。2.42 元对应共享母卡 30 分钟。13.5 元 = 60 分钟母卡的合成与剧本 4.85 元，加上 80 GB 存储 8.64 元。65.3 元 = 65 分钟 × 1 元 + 0.26 元剧本。65 分钟是基准档母卡 13 分钟加同构 52 分钟。图 3 用同一公式，可改人数、Seed-Audio 占比和每日精听分钟。</p><figure class="interactive">
+      <div class="interactive-body">
+        <div class="row"><span>共享用户数</span><span class="val" id="uVal">1</span></div>
+        <input id="uRange" type="range" min="1" max="1000" step="1" value="1">
+        <div class="row"><span>Seed-Audio 占比</span><span class="val" id="aVal">0%</span></div>
+        <input id="aRange" type="range" min="0" max="100" step="5" value="0">
+        <div class="row"><span>每日精听分钟</span><span class="val" id="dVal">2.6</span></div>
+        <input id="dRange" type="range" min="1" max="8" step="0.1" value="2.6">
+        <div class="row">
+          <span>共享池月成本 <span class="val" id="cShare">1.05</span> 元</span>
+          <span>按人代付月成本 <span class="val" id="cPaid">1.05</span> 元</span>
+          <span>学习杠杆 <span class="val" id="lev">12.9</span></span>
+        </div>
+      </div>
+      <div class="figcap"><b>图 3</b>　用户规模、Seed-Audio 占比与每日精听</div>
+    </figure><h2><span class="secnum">5</span>冷启动</h2><p>外部用户把 Agent 接到同一 <code>POST /mcp</code>。令牌范围是 <code>private:read</code>、<code>private:write</code>、<code>learner:read</code>。公共范围不发给外部用户。冷启动时快照的 <code>coldStart</code> 为真，用户在 <code>focus</code> 中给出至多 8 个词。本地 CLI 保存运行副本、调用合成、计算哈希并 PUT、执行第 3 节的门禁，通过后 <code>publish_pool</code>。Cursor、Claude Desktop、OpenClaw 与定时脚本使用同一端点；宿主负责人确认工具调用。</p><div class="pageno">— 6 —</div></div><div class="page"><p>接入时的配套是一份提示词 <code>produce_cluster</code> 和上述 CLI。提示词要求先读运行记录与生产简报，母卡与同构卡分开选引擎，<code>lookup_vocab</code> 之后再 <code>upsert_card</code>，并且 <code>autoPublish</code> 为假。模板以资源 <code>listenfeed://templates</code> 为准，不在提示词里复制 schema。浏览器把作答同步到服务端之后，同步令牌只有 <code>learner:write</code>。</p><div class="references">
+    <h2><span class="secnum">6</span>参考文献</h2>
+    <div class="ref">[1] Model Context Protocol. Specification 2025-11-25. Resources, Tools, Client best practices. https://modelcontextprotocol.io/specification/2025-11-25/</div>
+    <div class="ref">[2] 火山引擎. 豆包语音模型价格. Seed-TTS 3.0 后付费 1.5 元/万计费字符；Seed-Audio 1.0 后付费 1 元/分钟. 页面更新 2026-11-23.</div>
+    <div class="ref">[3] Microsoft Azure. Speech services pricing. Neural TTS 15 美元/百万字符. VoiceCost 核对日 2026-12-15.</div>
+    <div class="ref">[4] ElevenLabs. API pricing. v4 文本转语音 0.08 美元/千字符. https://elevenlabs.io/pricing/api</div>
+    <div class="ref">[5] OpenAI. gpt-4o-mini-tts model page. 音频输出 12 美元/百万 token，标为弃用. SILMA 价格对照（2026-10-05）写明 2027-01-06 下线.</div>
+    <div class="ref">[6] Du Z, et al. CosyVoice 2. 日语测试集 CER 18.79%，NMOS 3.42. arXiv:2412.10117.</div>
+    <div class="ref">[7] TTS Navi. Kokoro-82M 与 Fish Speech 1.5 样本. 2026-12-06. Kokoro 日语音频 RTF 1.12，Apache-2.0.</div>
+    <div class="ref">[8] VOICEVOX 软件利用规约. https://voicevox.hiroshiba.jp/term/</div>
+    <div class="ref">[9] kugiri. 日语 TEDx 24 段各 1 分钟：WhisperX 平均误差 324 ms，终点 300 ms 内占 37%.</div>
+    <div class="ref">[10] Where Words Begin and End. TIMIT 词界 MAE：WhisperX 46.9 ms，stable-ts 77.5 ms，MMS 37.5 ms. arXiv:2610.17782，2026-10-19.</div>
+    <div class="ref">[11] Cloudflare. Workers 与 R2 价格页. R2 标准存储 0.015 美元/GB·月，免费档 10 GB；2027-01-01 起新按量订阅为 0.0185 美元/GB·月.</div>
+    <div class="ref">[12] Neon. Plans. 免费档每项目 100 CU-小时；Launch 0.106 美元/CU-小时. 文档更新 2026-12-11.</div>
+  </div><div class="pageno">— 7 —</div></div>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var u = document.getElementById("uRange");
+  var a = document.getElementById("aRange");
+  var d = document.getElementById("dRange");
+  function money(n) {
+    if (n >= 1000) return Math.round(n).toLocaleString("en-US");
+    if (n >= 100) return n.toFixed(0);
+    if (n >= 10) return n.toFixed(1);
+    if (n >= 1) return n.toFixed(2);
+    return n.toFixed(3);
+  }
+  function total(users, audioPct, daily, shared) {
+    var mPerson = daily * 30 / 6;
+    var mother = shared ? (users <= 1 ? mPerson : (users <= 100 ? 30 : 60)) : users * mPerson;
+    var paidMin = mother * 5;
+    var audio = audioPct / 100;
+    var ttsFrac = Math.min(0.2, Math.max(0, 1 - audio));
+    var variable = paidMin * (ttsFrac * 0.06075 + audio * 1);
+    var llm = mother * 0.02;
+    var gb = Math.max(0, users * 0.09 - 10);
+    var r2 = gb * 0.015 * 7.2;
+    return variable + llm + r2;
+  }
+  function render() {
+    var users = +u.value;
+    var audioPct = +a.value;
+    var daily = +d.value;
+    document.getElementById("uVal").textContent = String(users);
+    document.getElementById("aVal").textContent = audioPct + "%";
+    document.getElementById("dVal").textContent = daily.toFixed(1);
+    document.getElementById("cShare").textContent = money(total(users, audioPct, daily, true));
+    document.getElementById("cPaid").textContent = money(total(users, audioPct, daily, false));
+    document.getElementById("lev").textContent = "12.9";
+  }
+  u.oninput = a.oninput = d.oninput = render;
+  render();
+});
+</script>
+</body></html>
