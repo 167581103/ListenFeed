@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   hasActiveTextSelection,
+  isInteractivePointerTarget,
   shouldIgnoreSwipeGesture,
   shouldLockVerticalScroll,
   swipeTarget,
@@ -53,4 +54,16 @@ test("text selection or word lookup locks vertical scroll and suppresses horizon
   assert.equal(shouldLockVerticalScroll("main", true, false), true);
   assert.equal(shouldLockVerticalScroll("main", false, true), true);
   assert.equal(shouldLockVerticalScroll("listening", false, false), true);
+});
+
+test("an open catalog drawer locks vertical scroll and suppresses swipe", () => {
+  assert.equal(shouldIgnoreSwipeGesture(false, false, true), true);
+  assert.equal(shouldLockVerticalScroll("main", false, false, true), true);
+  assert.equal(shouldIgnoreSwipeGesture(false, false, false), false);
+  assert.equal(shouldLockVerticalScroll("main", false, false, false), false);
+});
+
+test("only element controls count as interactive pointer targets", () => {
+  assert.equal(isInteractivePointerTarget(null), false);
+  assert.equal(isInteractivePointerTarget({} as EventTarget), false);
 });

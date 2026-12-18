@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickNext, type SeenMap } from "../lib/feed-select";
+import { orderSequentialPool, pickNext, pickNextInteractive, sequentialStartIndex, type SeenMap } from "../lib/feed-select";
 import type { PublishedItem } from "../lib/feed-types";
+import type { CardLearningRecord } from "../lib/learning-store";
 
 function mk(id: string, seq: number): PublishedItem {
   return {
@@ -73,4 +74,70 @@ test("single-item library keeps cycling (stays scrollable) even when just shown"
 test("returns none for an empty pool", () => {
   const res = pickNext([], {}, new Set(), [], false);
   assert.equal(res.kind, "none");
+});
+
+function learning(partial: Partial<CardLearningRecord> = {}): CardLearningRecord {
+  return {
+    understoodSentences: [],
+    hardSentences: [],
+    listeningCompleted: false,
+    playCount: 0,
+    lastPlayedAt: 0,
+    updatedAt: 0,
+    ...partial,
+  };
+}
+
+test("orderSequentialPool sorts by seq and keeps episodes before the resume cursor", () => {
+  const episodes = [mk("c", 3), mk("a", 1), mk("b", 2)];
+  const ordered = orderSequentialPool(episodes, "b");
+  assert.deepEqual(ordered.map((item) => item.id), ["a", "b", "c"]);
+  assert.equal(sequentialStartIndex(ordered, "b"), 1);
+  assert.equal(sequentialStartIndex(ordered, "missing"), 0);
+  assert.equal(sequentialStartIndex(ordered, null), 0);
+});
+
+test("pickNextInteractive prefers unseen unfinished cards, then hard cards, then pickNext", () => {
+  const seen: SeenMap = { a: { t: 1 }, b: { t: 2 }, c: { t: 3 } };
+  const records = {
+    a: learning({ listeningCompleted: false, playCount: 1 }),
+    b: learning({ hardSentences: [1], listeningCompleted: true, playCount: 2 }),
+    c: learning({ listeningCompleted: true, playCount: 3 }),
+  };
+  const hardFirst = pickNextInteractive(pool, records, seen, new Set(), [], false);
+  assert.equal(hardFirst.kind, "item");
+  if (hardFirst.kind === "item") {
+    assert.equal(hardFirst.item.id, "b");
+    assert.equal(hardFirst.cycle, true);
+  }
+
+  const unseen = pickNextInteractive(
+    pool,
+    {
+      a: learning({ listeningCompleted: true, playCount: 1 }),
+      b: learning({ hardSentences: [1], listeningCompleted: true, playCount: 2 }),
+      c: learning(),
+    },
+    { a: { t: 1 }, b: { t: 2 } },
+    new Set(),
+    [],
+    false,
+  );
+  assert.equal(unseen.kind, "item");
+  if (unseen.kind === "item") {
+    assert.equal(unseen.item.id, "c");
+    assert.equal(unseen.cycle, false);
+  }
+
+  const finished = {
+    a: learning({ listeningCompleted: true }),
+    b: learning({ listeningCompleted: true }),
+    c: learning({ listeningCompleted: true }),
+  };
+  const fallback = pickNextInteractive(pool, finished, seen, new Set(), [], false);
+  assert.equal(fallback.kind, "item");
+  if (fallback.kind === "item") {
+    assert.equal(fallback.item.id, "a");
+    assert.equal(fallback.cycle, true);
+  }
 });

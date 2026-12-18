@@ -1,4 +1,10 @@
-import type { FeedItemFeatures, LearningMode, ListeningOption, TranscriptLine } from "./feed-types";
+import {
+  readSentenceChallenge,
+  type FeedItemFeatures,
+  type LearningMode,
+  type ListeningOption,
+  type TranscriptLine,
+} from "./feed-types";
 import {
   DEFAULT_LOCALE,
   isLocalizedMap,
@@ -179,6 +185,8 @@ function normalizeTranscriptRows(raw: unknown): TranscriptLine[] {
     };
     if (translation !== undefined) line.translation = translation;
     if (Array.isArray(row.tokens) && row.tokens.length > 0) line.tokens = row.tokens as TextToken[];
+    const challenge = readSentenceChallenge(i18n?.challenge, row.line);
+    if (challenge) line.challenge = challenge;
     if (typeof row.startMs === "number") line.startMs = row.startMs;
     if (typeof row.endMs === "number") line.endMs = row.endMs;
     return [line];
@@ -221,6 +229,15 @@ function transcriptFrom(data: Record<string, unknown> | null, fallback: Transcri
       },
     ];
   });
+}
+
+export function transcriptLineI18n(line: TranscriptLine): Record<string, unknown> | null {
+  const i18nPayload: Record<string, unknown> = {};
+  if (isLocalizedMap(line.speaker)) i18nPayload.speaker = line.speaker;
+  if (line.translation != null && isLocalizedMap(line.translation)) i18nPayload.translation = line.translation;
+  if (line.terms != null && isLocalizedMap(line.terms)) i18nPayload.terms = line.terms;
+  if (line.challenge) i18nPayload.challenge = line.challenge;
+  return Object.keys(i18nPayload).length > 0 ? i18nPayload : null;
 }
 
 function tagList(value: unknown): string[] {

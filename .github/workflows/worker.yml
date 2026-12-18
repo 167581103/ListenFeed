@@ -1,0 +1,54 @@
+name: Worker
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "worker/**"
+      - "lib/**"
+      - ".github/workflows/worker.yml"
+  push:
+    branches: [main]
+    paths:
+      - "worker/**"
+      - "lib/**"
+      - ".github/workflows/worker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: c2a80940ee059f81ecbc562ee1ab2835
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm ci
+      - name: Deploy preview Worker
+        if: github.event_name == 'pull_request'
+        working-directory: worker
+        run: npx wrangler deploy --name listenfeed-api-preview --domain api-preview.listenfeed.online
+      - name: Check preview Worker
+        if: github.event_name == 'pull_request'
+        run: curl --fail --silent --show-error https://api-preview.listenfeed.online/health
+      - name: Deploy production Worker
+        if: github.event_name == 'push'
+        working-directory: worker
+        run: npx wrangler deploy
+      - name: Check production Worker
+        if: github.event_name == 'push'
+        run: curl --fail --silent --show-error https://listenfeed-api.167581103a.workers.dev/health

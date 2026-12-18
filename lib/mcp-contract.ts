@@ -7,7 +7,8 @@ import {
   type LocalizedText,
 } from "./i18n";
 import { validateLevel, validateTemplateData, type FieldError, type TemplateId } from "./template-schemas";
-import type { TranscriptLine } from "./feed-types";
+import type { SentenceChallenge, TranscriptLine } from "./feed-types";
+import { isPoolMode, POOL_MODES, type PoolMode } from "./pool-snapshot";
 import {
   FORM_IDS,
   POS_CODES,
@@ -44,6 +45,7 @@ export type ParsedTool =
       slug: string;
       label: LocalizedText;
       description?: LocalizedText;
+      mode?: PoolMode;
     }
   | {
       name: "update_pool";
@@ -51,6 +53,7 @@ export type ParsedTool =
       slug: string;
       label?: LocalizedText;
       description?: LocalizedText | null;
+      mode?: PoolMode;
     }
   | {
       name: "delete_pool";
@@ -98,6 +101,29 @@ export type ParsedTool =
       senseIndex?: number;
       limit?: number;
     }
+  | {
+      name: "revise_vocab_sense";
+      vocabId: string;
+      visibility: Visibility;
+      senseIndex: number;
+      spellings: string[];
+    }
+  | {
+      name: "revise_vocab";
+      vocabId: string;
+      visibility: Visibility;
+      lemma?: string;
+      reading?: string;
+      pos?: PosCode;
+      homonymId?: number;
+      externalRef?: string | null;
+      sense?: {
+        index: number;
+        gloss?: Partial<Record<"en" | "zh-CN" | "ja", string>>;
+        spellings?: string[];
+      };
+      forms?: { id: string; surface: string }[] | null;
+    }
   | { name: "publish_pool"; visibility: Visibility; tags?: string[] }
   | { name: "archive_card"; externalId: string; visibility: Visibility; autoPublish: boolean };
 
@@ -132,6 +158,10 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
       return parseLookupVocab(args);
     case "get_vocab_occurrences":
       return parseGetVocabOccurrences(args);
+    case "revise_vocab_sense":
+      return parseReviseVocabSense(args);
+    case "revise_vocab":
+      return parseReviseVocab(args);
     case "publish_pool":
       return parsePublish(args);
     case "archive_card":
@@ -156,6 +186,25 @@ export function toolCatalog(): unknown[] {
         },
       },
     ],
+  });
+
+  const glossarySenseSchema = () => ({
+    type: "object",
+    additionalProperties: false,
+    required: ["spellings"],
+    description:
+      "Locale glosses for one sense. spellings lists the kana reading and any kanji this sense accepts. The kana reading is required. Each kanji is written by hand. An empty list is invalid.",
+    properties: {
+      en: { type: "string" },
+      "zh-CN": { type: "string" },
+      ja: { type: "string" },
+      spellings: {
+        type: "array",
+        minItems: 1,
+        maxItems: 8,
+        items: { type: "string", minLength: 1, maxLength: 40 },
+      },
+    },
   });
 
   const localizedTermsSchema = {
@@ -186,7 +235,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "create_pool",
       description:
-        "Create a channel (tag pool). The same slug returns the existing pool. Provide label and optional description as locale maps keyed by en, zh-CN, and ja (including en).",
+        "Create a channel (tag pool). The same slug returns the existing pool. Provide label and optional description as locale maps keyed by en, zh-CN, and ja (including en). mode defaults to recommended.",
       inputSchema: {
         type: "object",
         required: ["visibility", "slug", "label"],
@@ -195,13 +244,14 @@ export function toolCatalog(): unknown[] {
           slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,47}$" },
           label: localizedTextSchema(POOL_LABEL_MAX),
           description: localizedTextSchema(POOL_DESCRIPTION_MAX),
+          mode: { type: "string", enum: [...POOL_MODES] },
         },
       },
     },
     {
       name: "update_pool",
       description:
-        "Rename a channel (tag pool) or update its description, then rebuild snapshots. Provide label and/or description as plain strings or locale maps keyed by en, zh-CN, and ja (pass null for description to clear it).",
+        "Rename a channel (tag pool), update its description, or change its mode, then rebuild snapshots. Provide at least one of label, description, or mode. label and description are plain strings or locale maps keyed by en, zh-CN, and ja (pass null for description to clear it).",
       inputSchema: {
         type: "object",
         required: ["visibility", "slug"],
@@ -212,6 +262,7 @@ export function toolCatalog(): unknown[] {
           description: {
             oneOf: [{ type: "null" }, ...localizedTextSchema(POOL_DESCRIPTION_MAX).oneOf],
           },
+          mode: { type: "string", enum: [...POOL_MODES] },
         },
       },
     },
@@ -248,7 +299,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "upsert_card",
       description:
-        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering.",
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. Each sense has locale glosses and spellings. spellings lists the kana reading and any kanji this sense accepts. The kana reading is required, and each kanji is written by hand. Reusing an existing sense unions new spellings onto the stored list and does not remove one. Call revise_vocab_sense to replace a sense's spellings. A token with ref requires senseIndex, the index of the sense for this occurrence. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain.",
       inputSchema: {
         type: "object",
         required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
@@ -278,6 +329,11 @@ export function toolCatalog(): unknown[] {
                     properties: {
                       text: { type: "string" },
                       ref: { type: "string" },
+                      reading: {
+                        type: "string",
+                        description:
+                          "Hiragana or katakana pronunciation of this token in this sentence. Dictation accepts the token text or this reading. Omit when the token text is already the accepted spelling.",
+                      },
                       clickable: { type: "boolean" },
                       formId: { type: "string", enum: [...FORM_IDS] },
                       formChain: {
@@ -288,7 +344,27 @@ export function toolCatalog(): unknown[] {
                         description:
                           "Ordered pure inflection chain for compound verb forms, e.g. [\"passive\", \"te\"] for 言われて. Split Vて + auxiliary verbs like います into separate tokens rather than putting aspect in formChain.",
                       },
-                      senseIndex: { type: "integer", minimum: 0 },
+                      senseIndex: {
+                        type: "integer",
+                        minimum: 0,
+                        description: "Required when ref is set. Index of the sense whose gloss and spellings apply to this token.",
+                      },
+                    },
+                  },
+                },
+                challenge: {
+                  type: "object",
+                  description:
+                    "Optional keyword cloze curated for this sentence. target is an exact substring of line. choices, when present, are 2–6 unique options that include target.",
+                  required: ["target"],
+                  properties: {
+                    target: { type: "string", minLength: 1 },
+                    tip: localizedTextSchema(),
+                    choices: {
+                      type: "array",
+                      minItems: 2,
+                      maxItems: 6,
+                      items: { type: "string", minLength: 1 },
                     },
                   },
                 },
@@ -306,7 +382,7 @@ export function toolCatalog(): unknown[] {
                 lemma: { type: "string" },
                 reading: { type: "string" },
                 pos: { type: "string", enum: [...POS_CODES] },
-                senses: { type: "array", minItems: 1, items: localizedTextSchema() },
+                senses: { type: "array", minItems: 1, items: glossarySenseSchema() },
                 forms: {
                   type: "array",
                   items: {
@@ -348,7 +424,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "lookup_vocab",
       description:
-        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering.",
+        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering. A match with spellingsRequired still returns the entry. Before upsert_card, set each sense's spellings to its kana reading plus any kanji that sense accepts. upsert_card adds missing spellings; revise_vocab_sense replaces them.",
       inputSchema: {
         type: "object",
         required: ["language", "candidates"],
@@ -384,6 +460,79 @@ export function toolCatalog(): unknown[] {
           visibility: { type: "string", enum: ["public", "private"] },
           senseIndex: { type: "integer", minimum: 0 },
           limit: { type: "integer", minimum: 1, maximum: 50 },
+        },
+      },
+    },
+    {
+      name: "revise_vocab_sense",
+      description:
+        "Replace one sense's spellings on an existing vocabulary entry. This is the correction path: upsert_card only adds spellings and keeps any already stored. spellings is the full list for that sense, including its kana reading and every kanji it should accept. The change is written to the vocabulary entry and to card glossary copies in the same visibility. Published feed snapshots for that visibility are rebuilt.",
+      inputSchema: {
+        type: "object",
+        required: ["vocabId", "visibility", "senseIndex", "spellings"],
+        properties: {
+          vocabId: { type: "string", description: "Canonical vocab entry UUID from lookup_vocab or get_card." },
+          visibility: { type: "string", enum: ["public", "private"] },
+          senseIndex: { type: "integer", minimum: 0 },
+          spellings: {
+            type: "array",
+            minItems: 1,
+            maxItems: 8,
+            items: { type: "string", minLength: 1, maxLength: 40 },
+            description: "Full replacement list: the kana reading plus any kanji this sense accepts.",
+          },
+        },
+      },
+    },
+    {
+      name: "revise_vocab",
+      description:
+        "Correct an existing vocabulary entry in place. The vocabId stays the same, so cards keep their reference. lemma, reading, pos, and homonymId are the natural key; changing them updates this row instead of creating another entry. If another entry already has the new key, the call is rejected with VOCAB_CONFLICT. sense.index stays stable: gloss replaces only the locale strings you send (an empty string clears that locale), and spellings replaces that sense's full spelling list. forms replaces the form overrides for the resulting pos, or null clears them. A pos change that leaves stored forms invalid is rejected until forms is sent too. Card glossary copies in the same visibility are updated and published snapshots are rebuilt. This does not change token text or token.reading.",
+      inputSchema: {
+        type: "object",
+        required: ["vocabId", "visibility"],
+        properties: {
+          vocabId: { type: "string", description: "Canonical vocab entry UUID from lookup_vocab or get_card." },
+          visibility: { type: "string", enum: ["public", "private"] },
+          lemma: { type: "string", description: "Dictionary form. Omit to leave it unchanged." },
+          reading: { type: "string", description: "Dictionary-form kana. Send an empty string to clear it. Omit to leave it unchanged." },
+          pos: { type: "string", enum: [...POS_CODES], description: "Part of speech. Omit to leave it unchanged." },
+          homonymId: { type: "integer", minimum: 0, maximum: 99, description: "Disambiguates entries that share lemma, reading, and pos. Omit to leave it unchanged." },
+          externalRef: { type: ["string", "null"], description: "External dictionary id. Null clears it." },
+          sense: {
+            type: "object",
+            required: ["index"],
+            properties: {
+              index: { type: "integer", minimum: 0 },
+              gloss: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  en: { type: "string" },
+                  "zh-CN": { type: "string" },
+                  ja: { type: "string" },
+                },
+              },
+              spellings: {
+                type: "array",
+                minItems: 1,
+                maxItems: 8,
+                items: { type: "string", minLength: 1, maxLength: 40 },
+                description: "Full replacement list for this sense: its kana reading and any kanji it accepts.",
+              },
+            },
+          },
+          forms: {
+            type: ["array", "null"],
+            items: {
+              type: "object",
+              required: ["id", "surface"],
+              properties: {
+                id: { type: "string", enum: [...FORM_IDS] },
+                surface: { type: "string" },
+              },
+            },
+          },
         },
       },
     },
@@ -425,6 +574,8 @@ function parseCreatePool(args: Record<string, unknown>): { ok: true; tool: Parse
   if (!label.ok) return label;
   const description = parsePoolDescription(args.description, false);
   if (!description.ok) return description;
+  const mode = parsePoolMode(args.mode);
+  if (!mode.ok) return mode;
   return {
     ok: true,
     tool: {
@@ -433,6 +584,7 @@ function parseCreatePool(args: Record<string, unknown>): { ok: true; tool: Parse
       slug: args.slug,
       label: label.value,
       description: description.value ?? undefined,
+      ...(mode.value !== undefined ? { mode: mode.value } : {}),
     },
   };
 }
@@ -445,9 +597,12 @@ function parseUpdatePool(args: Record<string, unknown>): { ok: true; tool: Parse
   }
   const hasLabel = args.label !== undefined;
   const hasDescription = args.description !== undefined;
-  if (!hasLabel && !hasDescription) {
-    return fail("INVALID_INPUT", "provide at least one of label or description");
+  const hasMode = args.mode !== undefined;
+  if (!hasLabel && !hasDescription && !hasMode) {
+    return fail("INVALID_INPUT", "provide at least one of label, description, or mode");
   }
+  const mode = parsePoolMode(args.mode);
+  if (!mode.ok) return mode;
   let parsedLabel: LocalizedText | undefined;
   if (hasLabel) {
     const label = parsePoolLabel(args.label);
@@ -468,8 +623,19 @@ function parseUpdatePool(args: Record<string, unknown>): { ok: true; tool: Parse
       slug: args.slug,
       ...(hasLabel ? { label: parsedLabel } : {}),
       ...(hasDescription ? { description: parsedDescription } : {}),
+      ...(mode.value !== undefined ? { mode: mode.value } : {}),
     },
   };
+}
+
+function parsePoolMode(
+  value: unknown,
+): { ok: true; value?: PoolMode } | { ok: false; error: ContractError } {
+  if (value == null) return { ok: true, value: undefined };
+  if (!isPoolMode(value)) {
+    return fail("INVALID_INPUT", "mode must be recommended, sequential, or interactive");
+  }
+  return { ok: true, value };
 }
 
 function parseDeletePool(args: Record<string, unknown>): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
@@ -791,6 +957,166 @@ function parseGetVocabOccurrences(
   };
 }
 
+function parseReviseVocabSense(
+  args: Record<string, unknown>,
+): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  if (typeof args.vocabId !== "string" || !UUID.test(args.vocabId.trim())) {
+    return fail("INVALID_INPUT", "vocabId must be a valid uuid");
+  }
+  const visibility = requiredVisibility(args.visibility);
+  if (!visibility) return fail("INVALID_INPUT", "visibility must be public or private");
+  if (typeof args.senseIndex !== "number" || !Number.isInteger(args.senseIndex) || args.senseIndex < 0) {
+    return fail("INVALID_INPUT", "senseIndex must be a non-negative integer");
+  }
+  if (!Array.isArray(args.spellings) || args.spellings.length < 1 || args.spellings.length > 8) {
+    return fail("INVALID_INPUT", "spellings must list the kana reading and any kanji this sense accepts");
+  }
+  const spellings: string[] = [];
+  for (const [index, item] of args.spellings.entries()) {
+    if (typeof item !== "string" || item.trim() === "" || [...item.trim()].length > 40) {
+      return fail("INVALID_INPUT", `spellings.${index} must be a non-empty string up to 40 characters`);
+    }
+    const spelling = item.trim();
+    if (!spellings.includes(spelling)) spellings.push(spelling);
+  }
+  return {
+    ok: true,
+    tool: {
+      name: "revise_vocab_sense",
+      vocabId: args.vocabId.trim().toLowerCase(),
+      visibility,
+      senseIndex: args.senseIndex,
+      spellings,
+    },
+  };
+}
+
+function parseReviseVocab(
+  args: Record<string, unknown>,
+): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  if (typeof args.vocabId !== "string" || !UUID.test(args.vocabId.trim())) {
+    return fail("INVALID_INPUT", "vocabId must be a valid uuid");
+  }
+  const visibility = requiredVisibility(args.visibility);
+  if (!visibility) return fail("INVALID_INPUT", "visibility must be public or private");
+
+  let lemma: string | undefined;
+  if (args.lemma !== undefined) {
+    if (typeof args.lemma !== "string" || args.lemma.trim() === "" || [...args.lemma.trim()].length > 80) {
+      return fail("INVALID_INPUT", "lemma must be a non-empty string up to 80 characters");
+    }
+    lemma = args.lemma.trim();
+  }
+  let reading: string | undefined;
+  if (args.reading !== undefined) {
+    if (typeof args.reading !== "string" || [...args.reading.trim()].length > 80) {
+      return fail("INVALID_INPUT", "reading must be a string up to 80 characters");
+    }
+    reading = args.reading.trim();
+  }
+  let pos: PosCode | undefined;
+  if (args.pos !== undefined) {
+    if (!isPosCode(args.pos)) return fail("INVALID_INPUT", `pos must be one of ${POS_CODES.join(", ")}`);
+    pos = args.pos;
+  }
+  let homonymId: number | undefined;
+  if (args.homonymId !== undefined) {
+    if (typeof args.homonymId !== "number" || !Number.isInteger(args.homonymId) || args.homonymId < 0 || args.homonymId > 99) {
+      return fail("INVALID_INPUT", "homonymId must be an integer between 0 and 99");
+    }
+    homonymId = args.homonymId;
+  }
+  let externalRef: string | null | undefined;
+  if (args.externalRef !== undefined) {
+    if (args.externalRef === null) externalRef = null;
+    else if (typeof args.externalRef !== "string" || args.externalRef.trim() === "" || args.externalRef.trim().length > 200) {
+      return fail("INVALID_INPUT", "externalRef must be a non-empty string up to 200 characters, or null");
+    } else externalRef = args.externalRef.trim();
+  }
+
+  let sense: Extract<ParsedTool, { name: "revise_vocab" }>["sense"];
+  if (args.sense !== undefined) {
+    const row = asObject(args.sense);
+    if (!row || typeof row.index !== "number" || !Number.isInteger(row.index) || row.index < 0) {
+      return fail("INVALID_INPUT", "sense.index must be a non-negative integer");
+    }
+    let gloss: Partial<Record<"en" | "zh-CN" | "ja", string>> | undefined;
+    if (row.gloss !== undefined) {
+      const glossRow = asObject(row.gloss);
+      if (!glossRow) return fail("INVALID_INPUT", "sense.gloss must be an object");
+      gloss = {};
+      for (const locale of ["en", "zh-CN", "ja"] as const) {
+        if (glossRow[locale] === undefined) continue;
+        if (typeof glossRow[locale] !== "string" || [...String(glossRow[locale]).trim()].length > 400) {
+          return fail("INVALID_INPUT", `sense.gloss.${locale} must be a string up to 400 characters`);
+        }
+        gloss[locale] = String(glossRow[locale]).trim();
+      }
+      if (Object.keys(gloss).length === 0) return fail("INVALID_INPUT", "sense.gloss must include en, zh-CN, or ja");
+    }
+    let spellings: string[] | undefined;
+    if (row.spellings !== undefined) {
+      if (!Array.isArray(row.spellings) || row.spellings.length < 1 || row.spellings.length > 8) {
+        return fail("INVALID_INPUT", "sense.spellings must list the kana reading and any kanji this sense accepts");
+      }
+      spellings = [];
+      for (const [index, item] of row.spellings.entries()) {
+        if (typeof item !== "string" || item.trim() === "" || [...item.trim()].length > 40) {
+          return fail("INVALID_INPUT", `sense.spellings.${index} must be a non-empty string up to 40 characters`);
+        }
+        const spelling = item.trim();
+        if (!spellings.includes(spelling)) spellings.push(spelling);
+      }
+    }
+    if (!gloss && !spellings) return fail("INVALID_INPUT", "sense needs gloss or spellings");
+    sense = { index: row.index, ...(gloss ? { gloss } : {}), ...(spellings ? { spellings } : {}) };
+  }
+
+  let forms: { id: string; surface: string }[] | null | undefined;
+  if (args.forms !== undefined) {
+    if (args.forms === null) forms = null;
+    else if (!Array.isArray(args.forms)) return fail("INVALID_INPUT", "forms must be an array or null");
+    else {
+      forms = [];
+      for (const [index, item] of args.forms.entries()) {
+        const row = asObject(item);
+        if (!row || typeof row.id !== "string" || typeof row.surface !== "string" || row.surface.trim() === "") {
+          return fail("INVALID_INPUT", `forms.${index} must have id and surface`);
+        }
+        forms.push({ id: row.id, surface: row.surface.trim() });
+      }
+    }
+  }
+
+  if (
+    lemma === undefined &&
+    reading === undefined &&
+    pos === undefined &&
+    homonymId === undefined &&
+    externalRef === undefined &&
+    sense === undefined &&
+    forms === undefined
+  ) {
+    return fail("INVALID_INPUT", "provide a field to change");
+  }
+
+  return {
+    ok: true,
+    tool: {
+      name: "revise_vocab",
+      vocabId: args.vocabId.trim().toLowerCase(),
+      visibility,
+      ...(lemma !== undefined ? { lemma } : {}),
+      ...(reading !== undefined ? { reading } : {}),
+      ...(pos !== undefined ? { pos } : {}),
+      ...(homonymId !== undefined ? { homonymId } : {}),
+      ...(externalRef !== undefined ? { externalRef } : {}),
+      ...(sense !== undefined ? { sense } : {}),
+      ...(forms !== undefined ? { forms } : {}),
+    },
+  };
+}
+
 function compositeEvidenceErrors(data: Record<string, unknown>, transcriptLength: number): FieldError[] {
   if (!Array.isArray(data.tasks)) return [];
   const errors: FieldError[] = [];
@@ -838,6 +1164,59 @@ function parseTags(value: unknown): { ok: true; tags: string[] } | { ok: false; 
     return fail("INVALID_INPUT", "every tag must be a pool slug");
   }
   return { ok: true, tags: [...new Set(value as string[])] };
+}
+
+function parseChallenge(
+  value: unknown,
+  line: string,
+  index: number,
+): { ok: true; value?: SentenceChallenge } | { ok: false; error: ContractError } {
+  if (value == null) return { ok: true, value: undefined };
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return fail("INVALID_INPUT", `transcript line ${index} challenge must be an object`);
+  }
+  const row = value as Record<string, unknown>;
+  if (typeof row.target !== "string" || row.target.trim() === "" || !line.includes(row.target)) {
+    return fail("INVALID_INPUT", `transcript line ${index} challenge.target must be a non-empty substring of line`);
+  }
+  const tipIssues: LocalizedIssue[] = [];
+  const tip = normalizeLocalizedText(row.tip, `transcript.${index}.challenge.tip`, tipIssues, {
+    required: false,
+    allowEmptyString: true,
+  });
+  if (tip === null || tipIssues.length > 0) {
+    return fail(
+      "INVALID_INPUT",
+      tipIssues[0]?.message ?? `transcript line ${index} challenge.tip must be a string or locale map`,
+      false,
+      tipIssues,
+    );
+  }
+  let choices: string[] | undefined;
+  if (row.choices != null) {
+    if (!Array.isArray(row.choices) || row.choices.length < 2 || row.choices.length > 6) {
+      return fail("INVALID_INPUT", `transcript line ${index} challenge.choices must be 2–6 unique non-empty strings including target`);
+    }
+    const parsed: string[] = [];
+    for (const choice of row.choices) {
+      if (typeof choice !== "string" || choice.trim() === "") {
+        return fail("INVALID_INPUT", `transcript line ${index} challenge.choices must be 2–6 unique non-empty strings including target`);
+      }
+      parsed.push(choice.trim());
+    }
+    if (new Set(parsed).size !== parsed.length || !parsed.includes(row.target)) {
+      return fail("INVALID_INPUT", `transcript line ${index} challenge.choices must be 2–6 unique non-empty strings including target`);
+    }
+    choices = parsed;
+  }
+  const challenge: SentenceChallenge = { target: row.target };
+  if (typeof tip === "string") {
+    if (tip.trim() !== "") challenge.tip = tip;
+  } else if (tip) {
+    challenge.tip = tip;
+  }
+  if (choices) challenge.choices = choices;
+  return { ok: true, value: challenge };
 }
 
 function parseTranscript(
@@ -892,12 +1271,15 @@ function parseTranscript(
     ) {
       return fail("INVALID_INPUT", `transcript line ${index} has invalid timing`);
     }
+    const challenge = parseChallenge(row.challenge, row.line, index);
+    if (!challenge.ok) return challenge;
     lines.push({
       speaker: speaker ?? "",
       line: row.line,
       translation: translation ?? undefined,
       terms,
       ...(tokens !== undefined ? { tokens } : {}),
+      ...(challenge.value !== undefined ? { challenge: challenge.value } : {}),
       startMs: hasStart ? (row.startMs as number) : undefined,
       endMs: hasEnd ? (row.endMs as number) : undefined,
     });

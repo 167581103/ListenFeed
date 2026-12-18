@@ -7,12 +7,14 @@ import { toPublishableItem } from "../lib/published-item";
 import {
   buildConjugations,
   deriveVocabKey,
+  mergeVocabSenses,
   isTokenClickable,
   orderConjugations,
   orderSenses,
   resolveExternalDictionary,
   resolveFormChainLabel,
   resolveFormLabel,
+  sentenceReadingForToken,
   resolvePosLabel,
   type GlossaryEntry,
   type GlossaryMap,
@@ -28,14 +30,14 @@ const SAMPLE_CARD_DATA = {
 };
 
 const SAMPLE_GLOSSARY: GlossaryMap = {
-  fuyu: { lemma: "冬", reading: "ふゆ", pos: "noun", senses: [{ "zh-CN": "冬天", en: "winter" }] },
+  fuyu: { lemma: "冬", reading: "ふゆ", pos: "noun", senses: [{ "zh-CN": "冬天", en: "winter", spellings: ["ふゆ", "冬"] }] },
   ni: {
     lemma: "に",
     reading: "に",
     pos: "particle",
     senses: [
-      { "zh-CN": "表示变化的结果", en: "marks result of change" },
-      { "zh-CN": "表示附着位置", en: "marks location" },
+      { "zh-CN": "表示变化的结果", en: "marks result of change", spellings: ["に"] },
+      { "zh-CN": "表示附着位置", en: "marks location", spellings: ["に"] },
     ],
   },
   naru: {
@@ -43,21 +45,21 @@ const SAMPLE_GLOSSARY: GlossaryMap = {
     reading: "なる",
     pos: "v5r",
     senses: [
-      { "zh-CN": "变成", en: "to become" },
-      { "zh-CN": "到了（季节）", en: "to reach (a season)" },
+      { "zh-CN": "变成", en: "to become", spellings: ["なる"] },
+      { "zh-CN": "到了（季节）", en: "to reach (a season)", spellings: ["なる"] },
     ],
   },
-  to: { lemma: "と", reading: "と", pos: "particle", senses: [{ "zh-CN": "一……就……", en: "when" }] },
-  michi: { lemma: "道", reading: "みち", pos: "noun", senses: [{ "zh-CN": "道路", en: "road" }] },
-  ya: { lemma: "や", reading: "や", pos: "particle", senses: [{ "zh-CN": "……和……", en: "and" }] },
-  ki: { lemma: "木", reading: "き", pos: "noun", senses: [{ "zh-CN": "树", en: "tree" }] },
-  eda: { lemma: "枝", reading: "えだ", pos: "noun", senses: [{ "zh-CN": "树枝", en: "branch" }] },
-  yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ "zh-CN": "雪", en: "snow" }] },
-  tsumoru: { lemma: "積もる", reading: "つもる", pos: "v5r", senses: [{ "zh-CN": "堆积", en: "to pile up" }] },
-  totemo: { lemma: "とても", reading: "とても", pos: "adverb", senses: [{ "zh-CN": "非常", en: "very" }] },
-  fushigi: { lemma: "不思議", reading: "ふしぎ", pos: "adj-na", senses: [{ "zh-CN": "奇妙", en: "magical" }] },
-  kirei: { lemma: "綺麗", reading: "きれい", pos: "adj-na", senses: [{ "zh-CN": "美丽", en: "beautiful" }] },
-  keshiki: { lemma: "景色", reading: "けしき", pos: "noun", senses: [{ "zh-CN": "景色", en: "scenery" }] },
+  to: { lemma: "と", reading: "と", pos: "particle", senses: [{ "zh-CN": "一……就……", en: "when", spellings: ["と"] }] },
+  michi: { lemma: "道", reading: "みち", pos: "noun", senses: [{ "zh-CN": "道路", en: "road", spellings: ["みち", "道"] }] },
+  ya: { lemma: "や", reading: "や", pos: "particle", senses: [{ "zh-CN": "……和……", en: "and", spellings: ["や"] }] },
+  ki: { lemma: "木", reading: "き", pos: "noun", senses: [{ "zh-CN": "树", en: "tree", spellings: ["き", "木"] }] },
+  eda: { lemma: "枝", reading: "えだ", pos: "noun", senses: [{ "zh-CN": "树枝", en: "branch", spellings: ["えだ", "枝"] }] },
+  yuki: { lemma: "雪", reading: "ゆき", pos: "noun", senses: [{ "zh-CN": "雪", en: "snow", spellings: ["ゆき", "雪"] }] },
+  tsumoru: { lemma: "積もる", reading: "つもる", pos: "v5r", senses: [{ "zh-CN": "堆积", en: "to pile up", spellings: ["つもる", "積もる"] }] },
+  totemo: { lemma: "とても", reading: "とても", pos: "adverb", senses: [{ "zh-CN": "非常", en: "very", spellings: ["とても"] }] },
+  fushigi: { lemma: "不思議", reading: "ふしぎ", pos: "adj-na", senses: [{ "zh-CN": "奇妙", en: "magical", spellings: ["ふしぎ", "不思議"] }] },
+  kirei: { lemma: "綺麗", reading: "きれい", pos: "adj-na", senses: [{ "zh-CN": "美丽", en: "beautiful", spellings: ["きれい", "綺麗"] }] },
+  keshiki: { lemma: "景色", reading: "けしき", pos: "noun", senses: [{ "zh-CN": "景色", en: "scenery", spellings: ["けしき", "景色"] }] },
 };
 
 const SAMPLE_LINE = "冬になると、道や木のえだに雪がつもって、とてもふしぎで、きれいなけしきになります。";
@@ -306,7 +308,7 @@ test("upsert_card rejects token mismatch, dangling refs, out-of-range senseIndex
     templateVersion: 1,
     audioAssetId,
     data: baseData,
-    glossary: { yuki: { lemma: "雪", pos: "noun", senses: [{ en: "snow" }] } },
+    glossary: { yuki: { lemma: "雪", pos: "noun", senses: [{ en: "snow", spellings: ["雪"] }] } },
     transcript: [{ speaker: "A", line: "雪", tokens: [{ text: "雪", ref: "yuki", senseIndex: 1 }] }],
   });
   assert.equal(badSense.ok, false);
@@ -320,8 +322,8 @@ test("upsert_card rejects token mismatch, dangling refs, out-of-range senseIndex
     templateVersion: 1,
     audioAssetId,
     data: baseData,
-    glossary: { yuki: { lemma: "雪", pos: "noun", senses: [{ en: "snow" }] } },
-    transcript: [{ speaker: "A", line: "雪", tokens: [{ text: "雪", ref: "yuki", formId: "te" }] }],
+    glossary: { yuki: { lemma: "雪", pos: "noun", senses: [{ en: "snow", spellings: ["雪"] }] } },
+    transcript: [{ speaker: "A", line: "雪", tokens: [{ text: "雪", ref: "yuki", formId: "te", senseIndex: 0 }] }],
   });
   assert.equal(badForm.ok, false);
   if (!badForm.ok) assert.equal(badForm.error.code, "INVALID_TEMPLATE_DATA");
@@ -455,8 +457,8 @@ test("formChain validates cleanly in upsert_card and formats localized chain lab
     features: { language: "ja" },
     data: SAMPLE_CARD_DATA,
     glossary: {
-      iu: { lemma: "言う", reading: "いう", pos: "v5u", senses: [{ en: "to say", "zh-CN": "说" }] },
-      teiru: { lemma: "ている", reading: "ている", pos: "expression", senses: [{ en: "progressive/resultative state", "zh-CN": "表示进行或状态持续" }] },
+      iu: { lemma: "言う", reading: "いう", pos: "v5u", senses: [{ en: "to say", "zh-CN": "说", spellings: ["いう", "言う"] }] },
+      teiru: { lemma: "ている", reading: "ている", pos: "expression", senses: [{ en: "progressive/resultative state", "zh-CN": "表示进行或状态持续", spellings: ["ている"] }] },
     },
     transcript: [
       {
@@ -520,4 +522,268 @@ test("formChain validates cleanly in upsert_card and formats localized chain lab
     ],
   });
   assert.equal(emptyChain.ok, false);
+});
+
+test("token reading accepts kana for this sentence and rejects other scripts", () => {
+  const ok = parseToolCall("upsert_card", {
+    externalId: "jp-reading-1",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    features: { language: "ja" },
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      tanaka: { lemma: "田中", reading: "たなか", pos: "noun", senses: [{ en: "Tanaka", spellings: ["たなか", "田中"] }] },
+    },
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: "田中です。",
+        tokens: [
+          { text: "田中", ref: "tanaka", reading: "たなか", senseIndex: 0 },
+          { text: "です" },
+          { text: "。" },
+        ],
+      },
+    ],
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok && ok.tool.name === "upsert_card") {
+    assert.equal(ok.tool.transcript[0].tokens?.[0].reading, "たなか");
+  }
+
+  const kanjiReading = parseToolCall("upsert_card", {
+    externalId: "jp-reading-kanji",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    transcript: [
+      {
+        speaker: "Narrator",
+        line: "田中",
+        tokens: [{ text: "田中", reading: "田中" }],
+      },
+    ],
+  });
+  assert.equal(kanjiReading.ok, false);
+  if (!kanjiReading.ok) assert.match(kanjiReading.error.message, /hiragana or katakana/);
+});
+
+test("sentenceReadingForToken uses the glossary reading of this form", () => {
+  assert.equal(
+    sentenceReadingForToken({ text: "戸隠" }, { lemma: "戸隠", reading: "とがくし", pos: "noun" }),
+    "とがくし",
+  );
+  assert.equal(
+    sentenceReadingForToken(
+      { text: "育った", formId: "ta" },
+      { lemma: "育つ", reading: "そだつ", pos: "v5t" },
+    ),
+    "そだった",
+  );
+  assert.equal(
+    sentenceReadingForToken(
+      { text: "言われて", formChain: ["passive", "te"] },
+      { lemma: "言う", reading: "いう", pos: "v5u" },
+    ),
+    "いわれて",
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "寒く", formId: "ku" }, { lemma: "寒い", reading: "さむい", pos: "adj-i" }),
+    "さむく",
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "します", formId: "masu" }, { lemma: "する", reading: "する", pos: "vs" }),
+    undefined,
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "いえ", formId: "dict" }, { lemma: "言う", reading: "いう", pos: "v5u" }),
+    undefined,
+  );
+  assert.equal(
+    sentenceReadingForToken({ text: "所" }, { lemma: "ところ", reading: "ところ", pos: "noun" }),
+    undefined,
+  );
+});
+
+test("upsert_card requires spellings and returns the sense list", () => {
+  const parsed = parseToolCall("upsert_card", {
+    externalId: "spellings-required",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      katai: {
+        lemma: "堅い",
+        reading: "かたい",
+        pos: "adj-i",
+        senses: [
+          { "zh-CN": "坚硬", en: "hard" },
+          { "zh-CN": "坚决", en: "firm", spellings: ["堅い"] },
+        ],
+      },
+    },
+    transcript: [],
+  });
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  const details = parsed.error.details as {
+    path: string;
+    vocab?: { lemma: string; reading?: string; senses: { index: number; spellings: string[] | null }[] };
+  }[];
+  const issue = details.find((item) => item.path === "glossary.katai.senses.0.spellings");
+  assert.ok(issue);
+  assert.match(issue?.message ?? "", /kana reading/);
+  assert.equal(issue?.vocab?.lemma, "堅い");
+  assert.equal(issue?.vocab?.reading, "かたい");
+  assert.equal(issue?.vocab?.senses[0]?.spellings, null);
+  assert.deepEqual(issue?.vocab?.senses[1]?.spellings, ["堅い"]);
+});
+
+test("upsert_card requires senseIndex on a linked token and returns that entry", () => {
+  const parsed = parseToolCall("upsert_card", {
+    externalId: "sense-required",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      katai: {
+        lemma: "堅い",
+        reading: "かたい",
+        pos: "adj-i",
+        senses: [
+          { "zh-CN": "坚硬", en: "hard", spellings: ["かたい", "硬い", "固い"] },
+          { "zh-CN": "坚决", en: "firm", spellings: ["かたい", "堅い"] },
+        ],
+      },
+    },
+    transcript: [{ speaker: "A", line: "硬い", tokens: [{ text: "硬い", ref: "katai" }] }],
+  });
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  const details = parsed.error.details as {
+    path: string;
+    message: string;
+    vocab?: { ref?: string; senses: { index: number; spellings: string[] | null }[] };
+  }[];
+  const issue = details.find((item) => item.path === "transcript.0.tokens.0.senseIndex");
+  assert.equal(issue?.message, "senseIndex is required when ref is set");
+  assert.equal(issue?.vocab?.ref, "katai");
+  assert.deepEqual(issue?.vocab?.senses[0]?.spellings, ["かたい", "硬い", "固い"]);
+  assert.deepEqual(issue?.vocab?.senses[1]?.spellings, ["かたい", "堅い"]);
+});
+
+test("upsert_card requires the kana reading in spellings and accepts kanji written beside it", () => {
+  const empty = parseToolCall("upsert_card", {
+    externalId: "spellings-empty",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      soba: {
+        lemma: "そば",
+        reading: "そば",
+        pos: "noun",
+        senses: [{ "zh-CN": "荞麦面", en: "soba", spellings: [] }],
+      },
+    },
+    transcript: [],
+  });
+  assert.equal(empty.ok, false);
+  if (!empty.ok) assert.match(empty.error.message, /kana reading/);
+
+  const kanjiOnly = parseToolCall("upsert_card", {
+    externalId: "spellings-kanji",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      soba: {
+        lemma: "そば",
+        reading: "そば",
+        pos: "noun",
+        senses: [{ "zh-CN": "荞麦面", en: "soba", spellings: ["蕎麦"] }],
+      },
+    },
+    transcript: [],
+  });
+  assert.equal(kanjiOnly.ok, false);
+  if (!kanjiOnly.ok) assert.match(kanjiOnly.error.message, /kana reading/);
+
+  const written = parseToolCall("upsert_card", {
+    externalId: "spellings-written",
+    visibility: "private",
+    tags: [],
+    templateId: "composite",
+    templateVersion: 1,
+    audioAssetId,
+    data: SAMPLE_CARD_DATA,
+    glossary: {
+      soba: {
+        lemma: "そば",
+        reading: "そば",
+        pos: "noun",
+        senses: [{ "zh-CN": "荞麦面", en: "soba", spellings: ["そば", "蕎麦"] }],
+      },
+      desu: {
+        lemma: "です",
+        reading: "です",
+        pos: "expression",
+        senses: [{ "zh-CN": "是", en: "copula", spellings: ["です"] }],
+      },
+    },
+    transcript: [],
+  });
+  assert.equal(written.ok, true);
+});
+
+test("mergeVocabSenses fills missing spellings and unions spellings already stored", () => {
+  const filled = mergeVocabSenses([{ en: "hard" }], [{ en: "hard", spellings: ["かたい", "硬い", "固い"] }]);
+  assert.equal(filled.changed, true);
+  assert.deepEqual(filled.senses[0], { en: "hard", spellings: ["かたい", "硬い", "固い"] });
+
+  const kept = mergeVocabSenses(
+    [{ en: "hard", spellings: ["かたい", "硬い", "固い"] }],
+    [{ en: "hard", spellings: ["かたい", "堅い"] }],
+  );
+  assert.equal(kept.changed, true);
+  assert.deepEqual(kept.senses[0], { en: "hard", spellings: ["かたい", "硬い", "固い", "堅い"] });
+
+  const mountain = mergeVocabSenses(
+    [{ "zh-CN": "山间", spellings: ["やまあい", "山あい"] }],
+    [{ "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] }],
+  );
+  assert.equal(mountain.changed, true);
+  assert.deepEqual(mountain.senses[0], { "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] });
+
+  const unchanged = mergeVocabSenses(
+    [{ "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] }],
+    [{ "zh-CN": "山间", spellings: ["山間"] }],
+  );
+  assert.equal(unchanged.changed, false);
+  assert.deepEqual(unchanged.senses[0], { "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] });
+
+  const replacedKanjiOnly = mergeVocabSenses(
+    [{ en: "soba", spellings: ["蕎麦"] }],
+    [{ en: "soba", spellings: ["そば", "蕎麦"] }],
+  );
+  assert.equal(replacedKanjiOnly.changed, true);
+  assert.deepEqual(replacedKanjiOnly.senses[0], { en: "soba", spellings: ["そば", "蕎麦"] });
 });

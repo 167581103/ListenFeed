@@ -57,14 +57,26 @@ export function hasActiveTextSelection(doc?: SelectionDocumentLike | null): bool
   return false;
 }
 
-export function shouldIgnoreSwipeGesture(textSelected: boolean, wordLookupOpen: boolean): boolean {
-  return textSelected || wordLookupOpen;
+export function shouldIgnoreSwipeGesture(
+  textSelected: boolean,
+  wordLookupOpen: boolean,
+  drawerOpen = false,
+): boolean {
+  return textSelected || wordLookupOpen || drawerOpen;
 }
 
 export function shouldLockVerticalScroll(
   panel: ShellPanel,
   textSelected: boolean,
   wordLookupOpen: boolean,
+  drawerOpen = false,
 ): boolean {
-  return panel !== "main" || textSelected || wordLookupOpen;
+  return panel !== "main" || textSelected || wordLookupOpen || drawerOpen;
+}
+
+const INTERACTIVE_POINTER_SELECTOR = "button, input, textarea, select, a, label";
+
+export function isInteractivePointerTarget(target: EventTarget | null): boolean {
+  if (typeof Element === "undefined" || !(target instanceof Element)) return false;
+  return Boolean(target.closest(INTERACTIVE_POINTER_SELECTOR));
 }

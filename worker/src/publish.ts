@@ -1,6 +1,7 @@
 import { FEED_ITEM_SELECT, toPublishableItem } from "../../lib/published-item";
 import {
   buildSnapshots,
+  normalizePoolMode,
   poolDescriptionFromRow,
   poolLabelFromRow,
   type KnownPool,
@@ -26,7 +27,7 @@ export async function rebuildScope(
   );
   const poolRows = await rows(
     sql,
-    `SELECT visibility, owner_id, slug, label, description, i18n
+    `SELECT visibility, owner_id, slug, label, description, i18n, mode
        FROM pools
       WHERE visibility = $1 AND owner_id IS NOT DISTINCT FROM $2::uuid
       ORDER BY slug`,
@@ -38,6 +39,7 @@ export async function rebuildScope(
     slug: String(row.slug),
     label: poolLabelFromRow(row),
     description: poolDescriptionFromRow(row),
+    mode: normalizePoolMode(row.mode),
   }));
   const generatedAt = new Date().toISOString();
   const targets = buildSnapshots({

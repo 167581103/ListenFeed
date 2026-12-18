@@ -1,5 +1,6 @@
 import type { FeedPool } from "./feed-source";
 import { loadSession } from "./session-store";
+import { isSmartPoolSlug } from "./smart-pools";
 
 const KEY = "listenfeed.pool";
 
@@ -10,7 +11,7 @@ export function loadPool(): FeedPool {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as FeedPool;
     if (parsed.visibility !== "public" && parsed.visibility !== "private") return fallback;
-    if (typeof parsed.slug !== "string" || parsed.slug === "") return fallback;
+    if (!isAcceptedPoolSlug(parsed.slug)) return fallback;
     if (parsed.visibility === "private" && !loadSession()) return fallback;
     return parsed;
   } catch {
@@ -24,4 +25,10 @@ export function savePool(pool: FeedPool): void {
 
 export function poolKey(pool: FeedPool): string {
   return `${pool.visibility}:${pool.slug}`;
+}
+
+function isAcceptedPoolSlug(slug: unknown): slug is string {
+  if (typeof slug !== "string" || slug === "") return false;
+  if (slug === "all" || isSmartPoolSlug(slug)) return true;
+  return !slug.startsWith("@");
 }

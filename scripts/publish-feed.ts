@@ -13,6 +13,7 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { FEED_ITEM_SELECT, toPublishableItem } from "../lib/published-item";
 import {
   buildSnapshots,
+  normalizePoolMode,
   poolDescriptionFromRow,
   poolLabelFromRow,
   type KnownPool,
@@ -54,13 +55,15 @@ async function loadTargets(pageSize: number, catalogVersion: number): Promise<Sn
     label: string;
     description: string | null;
     i18n: unknown;
-  }>("SELECT visibility, owner_id, slug, label, description, i18n FROM pools ORDER BY slug");
+    mode: string | null;
+  }>("SELECT visibility, owner_id, slug, label, description, i18n, mode FROM pools ORDER BY slug");
   const known: KnownPool[] = pools.rows.map((row) => ({
     visibility: row.visibility,
     ownerId: row.owner_id,
     slug: row.slug,
     label: poolLabelFromRow(row),
     description: poolDescriptionFromRow(row),
+    mode: normalizePoolMode(row.mode),
   }));
   return buildSnapshots({
     items: items.rows.map((row) => toPublishableItem(row)),

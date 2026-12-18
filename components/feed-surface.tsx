@@ -4,36 +4,54 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adjacentSentenceIndex, segmentIndexAtTime } from "@/lib/audio-player";
 import { toCardInstance } from "@/lib/card-instance";
 import type { PublishedItem } from "@/lib/feed-types";
+import {
+  clearCardLearning,
+  loadLearningRecord,
+  loadListeningMode,
+  recordCardPlayed,
+  recordSentenceUnderstood,
+  saveListeningMode,
+  toggleHardSentence,
+  type ListeningPracticeMode,
+} from "@/lib/learning-store";
 import { createListeningSegments } from "@/lib/listening-segments";
+import type { PoolMode } from "@/lib/pool-snapshot";
 import type { FeedAudioController } from "@/lib/use-feed-audio";
 import { AudioPlayer } from "./audio-player";
 import { CardStage } from "./card-stage";
+import { ChallengeStage } from "./challenge-stage";
 import { useI18n } from "./i18n-provider";
 import { ListeningSheet } from "./listening-sheet";
 import type { TranscriptStageState } from "./templates/composite/composite-template";
 import type { SelectedWord } from "./tokenized-sentence";
 import { WordLookupPopup } from "./word-lookup-popup";
 
+const recentCardPlays = new Map<string, number>();
+
 export function FeedSurface({
   item,
   isActive,
   listeningOpen,
+  poolMode = "recommended",
   audio,
   onOpenAccount,
   onCloseListening,
   onOpenListening,
   onListeningApi,
   onWordLookupOpenChange,
+  onLearningChange,
 }: {
   item: PublishedItem;
   isActive: boolean;
   listeningOpen: boolean;
+  poolMode?: PoolMode;
   audio: FeedAudioController;
   onOpenAccount: () => void;
   onCloseListening: () => void;
   onOpenListening: () => void;
   onListeningApi: (api: { enter: () => void; leave: () => void } | null) => void;
   onWordLookupOpenChange?: (open: boolean) => void;
+  onLearningChange?: () => void;
 }) {
   const { t } = useI18n();
   const card = useMemo(() => toCardInstance(item), [item]);
@@ -43,17 +61,25 @@ export function FeedSurface({
   );
   const indexRef = useRef(0);
   const [index, setIndex] = useState(0);
-  const [understood, setUnderstood] = useState<number[]>([]);
-  const [listeningCompleted, setListeningCompleted] = useState(false);
+  const [understood, setUnderstood] = useState<number[]>(() => loadLearningRecord(item.id).understoodSentences);
+  const [hardSentences, setHardSentences] = useState<number[]>(() => loadLearningRecord(item.id).hardSentences);
+  const [listeningCompleted, setListeningCompleted] = useState(() => loadLearningRecord(item.id).listeningCompleted);
   const [revealedTranslations, setRevealedTranslations] = useState<number[]>([]);
   const [transcriptViewOpen, setTranscriptViewOpen] = useState(false);
+  const [browseFull, setBrowseFull] = useState(false);
   const [selectedWord, setSelectedWord] = useState<SelectedWord | null>(null);
+  const [listeningMode, setListeningMode] = useState<ListeningPracticeMode>(() => loadListeningMode());
   const hasInitialTranscript = segments.length > 0 || Boolean(item.notes);
   const [stageState, setStageState] = useState<TranscriptStageState>(() => ({
     canToggleView: hasInitialTranscript,
     transcriptViewOpen: false,
     unlocked: false,
   }));
+
+  const taskFree =
+    card.templateId === "composite" && (!Array.isArray(card.data.tasks) || card.data.tasks.length === 0);
+  const showChallenge =
+    poolMode === "interactive" && taskFree && segments.length > 0 && !transcriptViewOpen && !browseFull;
 
   const handleStageStateChange = useCallback((next: TranscriptStageState) => {
     setStageState((prev) =>
@@ -64,6 +90,51 @@ export function FeedSurface({
         : next,
     );
   }, []);
+
+  const changeListeningMode = useCallback((mode: ListeningPracticeMode) => {
+    setListeningMode(mode);
+    saveListeningMode(mode);
+  }, []);
+
+  const persistUnderstood = useCallback(
+    (sentenceIndex: number) => {
+      if (understood.includes(sentenceIndex)) return;
+      const record = recordSentenceUnderstood(item.id, sentenceIndex, segments.length);
+      setUnderstood(record.understoodSentences);
+      setListeningCompleted(record.listeningCompleted);
+      onLearningChange?.();
+    },
+    [item.id, onLearningChange, segments.length, understood],
+  );
+
+  const markMissed = useCallback(
+    (sentenceIndex: number) => {
+      if (hardSentences.includes(sentenceIndex)) return;
+      const record = toggleHardSentence(item.id, sentenceIndex, true);
+      setHardSentences(record.hardSentences);
+      onLearningChange?.();
+    },
+    [hardSentences, item.id, onLearningChange],
+  );
+
+  const toggleHard = useCallback(
+    (sentenceIndex: number) => {
+      const record = toggleHardSentence(item.id, sentenceIndex);
+      setHardSentences(record.hardSentences);
+      onLearningChange?.();
+    },
+    [item.id, onLearningChange],
+  );
+
+  useEffect(() => {
+    if (!isActive) return;
+    const now = Date.now();
+    const previous = recentCardPlays.get(item.id) ?? 0;
+    if (now - previous < 400) return;
+    recentCardPlays.set(item.id, now);
+    recordCardPlayed(item.id);
+    onLearningChange?.();
+  }, [isActive, item.id, onLearningChange]);
 
   const playSegment = (nextIndex: number) => {
     const segment = segments[nextIndex];
@@ -94,6 +165,11 @@ export function FeedSurface({
   };
 
   const leaveListening = () => {
+    if (showChallenge) {
+      const segment = segments[indexRef.current];
+      if (segment) audio.playSegment(segment.startMs, segment.endMs);
+      return;
+    }
     audio.resume({ clearSegment: true });
   };
 
@@ -147,13 +223,7 @@ export function FeedSurface({
       showSentence(index + 1);
       return;
     }
-    setUnderstood((current) => {
-      const next = current.includes(index) ? current : [...current, index];
-      if (segments.length > 0 && next.length >= segments.length) {
-        setListeningCompleted(true);
-      }
-      return next;
-    });
+    persistUnderstood(index);
   };
 
   const handleStepSentence = (direction: -1 | 1) => {
@@ -180,17 +250,19 @@ export function FeedSurface({
   const handleResetListening = useCallback(() => {
     setSelectedWord(null);
     setUnderstood([]);
+    setHardSentences([]);
     setListeningCompleted(false);
-  }, []);
+    clearCardLearning(item.id);
+    onLearningChange?.();
+  }, [item.id, onLearningChange]);
 
   const revealed = understood.includes(index);
   const translationRevealed = revealedTranslations.includes(index);
   const segment = segments[index] ?? null;
   const progress = isActive ? audio.progress : 0;
   const transcriptUnlocked = stageState.unlocked || listeningCompleted;
-  const expectedWordScope = listeningOpen ? `listening-${index}:` : transcriptViewOpen ? "presentation-" : "";
   const activeSelectedWord =
-    isActive && selectedWord && expectedWordScope !== "" && selectedWord.tokenKey.startsWith(expectedWordScope)
+    isActive && selectedWord && wordScopeMatches(selectedWord.tokenKey, listeningOpen, showChallenge, transcriptViewOpen, index)
       ? selectedWord
       : null;
   const wordLookupOpen = activeSelectedWord !== null;
@@ -212,23 +284,50 @@ export function FeedSurface({
         </header>
 
         <div className="surface-stage">
-          <CardStage
-            card={card}
-            progress={progress}
-            transcriptViewOpen={transcriptViewOpen}
-            externalUnlocked={listeningCompleted}
-            activeWordKey={activeSelectedWord?.tokenKey ?? null}
-            onSelectWord={setSelectedWord}
-            onTranscriptViewChange={(open) => {
-              setSelectedWord(null);
-              setTranscriptViewOpen(open);
-            }}
-            onTranscriptStateChange={handleStageStateChange}
-            onResetListening={handleResetListening}
-            onJumpToSentence={jumpToSentence}
-            onPlaySentence={playSentence}
-            onReplayFull={replayFull}
-          />
+          {showChallenge ? (
+            <ChallengeStage
+              item={item}
+              segments={segments}
+              hardSentences={hardSentences}
+              isActive={isActive}
+              glossary={item.glossary}
+              language={item.features?.language}
+              mode={listeningMode === "blind" ? "dictation" : listeningMode}
+              onModeChange={changeListeningMode}
+              onSolved={persistUnderstood}
+              onMissed={markMissed}
+              onToggleHard={toggleHard}
+              onBrowseFull={() => {
+                setBrowseFull(true);
+                audio.playFull();
+              }}
+              onIndexChange={(next) => {
+                indexRef.current = next;
+                setIndex(next);
+              }}
+              activeWordKey={activeSelectedWord?.tokenKey ?? null}
+              onSelectWord={setSelectedWord}
+              playSegment={audio.playSegment}
+            />
+          ) : (
+            <CardStage
+              card={card}
+              progress={progress}
+              transcriptViewOpen={transcriptViewOpen}
+              externalUnlocked={listeningCompleted}
+              activeWordKey={activeSelectedWord?.tokenKey ?? null}
+              onSelectWord={setSelectedWord}
+              onTranscriptViewChange={(open) => {
+                setSelectedWord(null);
+                setTranscriptViewOpen(open);
+              }}
+              onTranscriptStateChange={handleStageStateChange}
+              onResetListening={handleResetListening}
+              onJumpToSentence={jumpToSentence}
+              onPlaySentence={playSentence}
+              onReplayFull={replayFull}
+            />
+          )}
         </div>
 
         {listeningOpen && (
@@ -236,7 +335,14 @@ export function FeedSurface({
             index={index}
             total={segments.length}
             segment={segment}
+            allSegments={segments}
             glossary={item.glossary}
+            language={item.features?.language}
+            seed={`${item.id}:${index}`}
+            mode={listeningMode}
+            onModeChange={changeListeningMode}
+            isHard={hardSentences.includes(index)}
+            onToggleHard={() => toggleHard(index)}
             activeWordKey={activeSelectedWord?.tokenKey ?? null}
             revealed={revealed}
             translationRevealed={translationRevealed}
@@ -252,6 +358,7 @@ export function FeedSurface({
             }}
             onReplay={replaySentence}
             onPrimary={onPrimary}
+            onMissed={() => markMissed(index)}
             onRevealTranslation={() => {
               setRevealedTranslations((current) => (current.includes(index) ? current : [...current, index]));
             }}
@@ -290,17 +397,30 @@ export function FeedSurface({
   );
 }
 
+function wordScopeMatches(
+  tokenKey: string,
+  listeningOpen: boolean,
+  showChallenge: boolean,
+  transcriptViewOpen: boolean,
+  index: number,
+): boolean {
+  if (listeningOpen) return tokenKey.startsWith(`listening-${index}:`);
+  if (showChallenge) return tokenKey.startsWith("challenge-");
+  if (transcriptViewOpen) return tokenKey.startsWith("presentation-");
+  return false;
+}
+
 function clampSentenceIndex(sentenceIndex: number, length: number): number {
   if (length <= 0) return 0;
-  const index = Number.isFinite(sentenceIndex) ? Math.trunc(sentenceIndex) : 0;
-  if (index < 0) return 0;
-  if (index >= length) return length - 1;
-  return index;
+  const sentence = Number.isFinite(sentenceIndex) ? Math.trunc(sentenceIndex) : 0;
+  if (sentence < 0) return 0;
+  if (sentence >= length) return length - 1;
+  return sentence;
 }
 
 function extractLinePosition(tokenKey: string | undefined): number | undefined {
   if (!tokenKey) return undefined;
-  const match = /^(?:listening|presentation)-(\d+):/.exec(tokenKey);
+  const match = /^(?:listening|presentation|challenge)-(\d+):/.exec(tokenKey);
   if (!match) return undefined;
   const parsed = Number.parseInt(match[1], 10);
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;

@@ -19,6 +19,7 @@ import {
   resolveFormChainLabel,
   resolveFormLabel,
   resolvePosLabel,
+  senseSpellings,
 } from "@/lib/word-lookup";
 import { useI18n } from "./i18n-provider";
 import type { SelectedWord } from "./tokenized-sentence";
@@ -482,6 +483,9 @@ export function WordLookupPopup({
                   <span className="word-lookup-sense-index">{displayIndex + 1}</span>
                   <span className="word-lookup-sense-text">
                     {resolveLocalizedText(item.sense, translationLocale)}
+                    {senseSpellings(item.sense).length > 0 ? (
+                      <span className="word-lookup-sense-spellings">{senseSpellings(item.sense).join(" · ")}</span>
+                    ) : null}
                   </span>
                   {hasExamples && (
                     <button

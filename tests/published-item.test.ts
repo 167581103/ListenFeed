@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toPublishableItem } from "../lib/published-item";
+import { toPublishableItem, transcriptLineI18n } from "../lib/published-item";
 
 function row(partial: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -103,4 +103,47 @@ test("composite cards preserve localized notes and transcript i18n while falling
   });
   assert.deepEqual(item.transcript[0].terms, { en: ["please"], "zh-CN": ["please：请"] });
   assert.equal("i18n" in item.transcript[0], false);
+});
+
+test("transcript challenge round-trips through transcript_lines.i18n", () => {
+  const challenge = {
+    target: "天気",
+    tip: { en: "weather", "zh-CN": "天气" },
+    choices: ["天気", "気候", "気温"],
+  };
+  const payload = transcriptLineI18n({
+    speaker: "A",
+    line: "今日はいい天気です",
+    challenge,
+  });
+  assert.deepEqual(payload?.challenge, challenge);
+
+  const item = toPublishableItem(
+    row({
+      transcript: [
+        {
+          speaker: "A",
+          line: "今日はいい天気です",
+          i18n: { challenge },
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(item.transcript[0].challenge, challenge);
+  assert.equal("i18n" in item.transcript[0], false);
+});
+
+test("a malformed transcript challenge is omitted", () => {
+  const item = toPublishableItem(
+    row({
+      transcript: [
+        {
+          speaker: "A",
+          line: "今日はいい天気です",
+          i18n: { challenge: { target: "雨" } },
+        },
+      ],
+    }),
+  );
+  assert.equal(item.transcript[0].challenge, undefined);
 });

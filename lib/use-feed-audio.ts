@@ -110,12 +110,19 @@ export function useFeedAudio({
   nextUrl,
   paused,
   metadata,
+  onEnded,
+  onPrevTrack,
+  onNextTrack,
 }: {
   activeKey: string | null;
   activeUrl: string | null;
   nextUrl: string | null;
   paused: boolean;
   metadata?: FeedAudioMetadata | null;
+  /** Fires when full-track playback reaches the end. Segment pauses do not end the track. */
+  onEnded?: () => void;
+  onPrevTrack?: () => void;
+  onNextTrack?: () => void;
 }): {
   audioRef: RefObject<HTMLAudioElement | null>;
   audioProps: AudioHTMLAttributes<HTMLAudioElement>;
@@ -132,6 +139,15 @@ export function useFeedAudio({
   const playTokenRef = useRef(0);
   const bufferTimerRef = useRef<number | null>(null);
   const warmedUrlsRef = useRef<Set<string>>(new Set());
+  const onEndedRef = useRef(onEnded);
+  const onPrevTrackRef = useRef(onPrevTrack);
+  const onNextTrackRef = useRef(onNextTrack);
+
+  useEffect(() => {
+    onEndedRef.current = onEnded;
+    onPrevTrackRef.current = onPrevTrack;
+    onNextTrackRef.current = onNextTrack;
+  }, [onEnded, onNextTrack, onPrevTrack]);
 
   const [playbackRate, setPlaybackRateState] = useState<PlaybackRate>(() => loadPlaybackRate());
   const playbackRateRef = useRef<PlaybackRate>(playbackRate);
@@ -403,6 +419,8 @@ export function useFeedAudio({
       setMediaSessionHandler("seekbackward", null);
       setMediaSessionHandler("seekforward", null);
       setMediaSessionHandler("seekto", null);
+      setMediaSessionHandler("previoustrack", null);
+      setMediaSessionHandler("nexttrack", null);
       return;
     }
 
@@ -429,6 +447,12 @@ export function useFeedAudio({
       if (!audio || typeof details.seekTime !== "number") return;
       seek(details.seekTime * 1000, { autoplay: !audio.paused });
     });
+    setMediaSessionHandler("previoustrack", () => {
+      onPrevTrackRef.current?.();
+    });
+    setMediaSessionHandler("nexttrack", () => {
+      onNextTrackRef.current?.();
+    });
 
     return () => {
       setMediaSessionHandler("play", null);
@@ -436,6 +460,8 @@ export function useFeedAudio({
       setMediaSessionHandler("seekbackward", null);
       setMediaSessionHandler("seekforward", null);
       setMediaSessionHandler("seekto", null);
+      setMediaSessionHandler("previoustrack", null);
+      setMediaSessionHandler("nexttrack", null);
     };
   }, [activeKey, activeUrl, pause, resume, seek]);
 
@@ -585,6 +611,7 @@ export function useFeedAudio({
         setCurrentTimeMs(Math.round(audio.duration * 1000));
       }
       syncMediaSessionPosition(audio);
+      if (segmentEndRef.current == null) onEndedRef.current?.();
     },
   };
 

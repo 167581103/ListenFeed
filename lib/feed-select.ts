@@ -1,4 +1,5 @@
 import type { PublishedItem } from "./feed-types";
+import type { CardLearningRecord } from "./learning-store";
 
 export type SeenEntry = { t: number };
 export type SeenMap = Record<string, SeenEntry>;
@@ -66,4 +67,64 @@ export function pickNext(
   if (anyItem.length > 0) return { kind: "item", item: anyItem[0], cycle: true };
 
   return { kind: "none" };
+}
+
+function compareSeq(a: PublishedItem, b: PublishedItem): number {
+  return a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** Ascending seq. `startCardId` is a resume index; episodes before it stay in the list. */
+export function orderSequentialPool(pool: PublishedItem[], startCardId?: string | null): PublishedItem[] {
+  const ordered = [...pool].sort(compareSeq);
+  const startIndex = sequentialStartIndex(ordered, startCardId);
+  return [...ordered.slice(0, startIndex), ...ordered.slice(startIndex)];
+}
+
+/** Index of `startCardId` in a seq-ordered pool. A missing cursor starts at 0. */
+export function sequentialStartIndex(ordered: PublishedItem[], startCardId?: string | null): number {
+  if (!startCardId) return 0;
+  const index = ordered.findIndex((item) => item.id === startCardId);
+  return index < 0 ? 0 : index;
+}
+
+/**
+ * Interactive pool order: unseen cards first, then cards with hard sentences or
+ * unfinished listening. When every loaded card is finished, selection falls through to `pickNext`.
+ */
+export function pickNextInteractive(
+  pool: PublishedItem[],
+  records: Record<string, CardLearningRecord>,
+  seen: SeenMap,
+  queued: ReadonlySet<string>,
+  recent: readonly string[],
+  morePages: boolean,
+  opts: PickOptions = {},
+): PickResult {
+  const avoidRecent = opts.avoidRecent ?? 3;
+  const recentSet = new Set(recent.slice(-avoidRecent));
+  const priority = pool.filter((item) => {
+    if (queued.has(item.id)) return false;
+    const record = records[item.id];
+    const hard = (record?.hardSentences.length ?? 0) > 0;
+    const unfinished = record?.listeningCompleted !== true;
+    return hard || unfinished;
+  });
+  const notRecent = priority.filter((item) => !recentSet.has(item.id));
+  const candidates = notRecent.length > 0 ? notRecent : priority;
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => {
+      const unseenA = seen[a.id] ? 1 : 0;
+      const unseenB = seen[b.id] ? 1 : 0;
+      if (unseenA !== unseenB) return unseenA - unseenB;
+      const hardA = (records[a.id]?.hardSentences.length ?? 0) > 0 ? 0 : 1;
+      const hardB = (records[b.id]?.hardSentences.length ?? 0) > 0 ? 0 : 1;
+      if (hardA !== hardB) return hardA - hardB;
+      const hardCount = (records[b.id]?.hardSentences.length ?? 0) - (records[a.id]?.hardSentences.length ?? 0);
+      if (hardCount !== 0) return hardCount;
+      return b.seq - a.seq;
+    });
+    const item = candidates[0];
+    return { kind: "item", item, cycle: Boolean(seen[item.id]) };
+  }
+  return pickNext(pool, seen, queued, recent, morePages, opts);
 }
