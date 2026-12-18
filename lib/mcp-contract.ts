@@ -101,6 +101,13 @@ export type ParsedTool =
       senseIndex?: number;
       limit?: number;
     }
+  | {
+      name: "revise_vocab_sense";
+      vocabId: string;
+      visibility: Visibility;
+      senseIndex: number;
+      spellings: string[];
+    }
   | { name: "publish_pool"; visibility: Visibility; tags?: string[] }
   | { name: "archive_card"; externalId: string; visibility: Visibility; autoPublish: boolean };
 
@@ -135,6 +142,8 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
       return parseLookupVocab(args);
     case "get_vocab_occurrences":
       return parseGetVocabOccurrences(args);
+    case "revise_vocab_sense":
+      return parseReviseVocabSense(args);
     case "publish_pool":
       return parsePublish(args);
     case "archive_card":
@@ -271,7 +280,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "upsert_card",
       description:
-        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. Each sense has locale glosses and spellings. spellings lists the kana reading and any kanji this sense accepts. The kana reading is required, and each kanji is written by hand. A token with ref requires senseIndex, the index of the sense for this occurrence. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain.",
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. Each sense has locale glosses and spellings. spellings lists the kana reading and any kanji this sense accepts. The kana reading is required, and each kanji is written by hand. Reusing an existing sense unions new spellings onto the stored list and does not remove one. Call revise_vocab_sense to replace a sense's spellings. A token with ref requires senseIndex, the index of the sense for this occurrence. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain.",
       inputSchema: {
         type: "object",
         required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
@@ -396,7 +405,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "lookup_vocab",
       description:
-        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering. A match with spellingsRequired still returns the entry. Before upsert_card, set each sense's spellings to its kana reading plus any kanji that sense accepts.",
+        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering. A match with spellingsRequired still returns the entry. Before upsert_card, set each sense's spellings to its kana reading plus any kanji that sense accepts. upsert_card adds missing spellings; revise_vocab_sense replaces them.",
       inputSchema: {
         type: "object",
         required: ["language", "candidates"],
@@ -432,6 +441,27 @@ export function toolCatalog(): unknown[] {
           visibility: { type: "string", enum: ["public", "private"] },
           senseIndex: { type: "integer", minimum: 0 },
           limit: { type: "integer", minimum: 1, maximum: 50 },
+        },
+      },
+    },
+    {
+      name: "revise_vocab_sense",
+      description:
+        "Replace one sense's spellings on an existing vocabulary entry. This is the correction path: upsert_card only adds spellings and keeps any already stored. spellings is the full list for that sense, including its kana reading and every kanji it should accept. The change is written to the vocabulary entry and to card glossary copies in the same visibility. Published feed snapshots for that visibility are rebuilt.",
+      inputSchema: {
+        type: "object",
+        required: ["vocabId", "visibility", "senseIndex", "spellings"],
+        properties: {
+          vocabId: { type: "string", description: "Canonical vocab entry UUID from lookup_vocab or get_card." },
+          visibility: { type: "string", enum: ["public", "private"] },
+          senseIndex: { type: "integer", minimum: 0 },
+          spellings: {
+            type: "array",
+            minItems: 1,
+            maxItems: 8,
+            items: { type: "string", minLength: 1, maxLength: 40 },
+            description: "Full replacement list: the kana reading plus any kanji this sense accepts.",
+          },
         },
       },
     },
@@ -852,6 +882,40 @@ function parseGetVocabOccurrences(
       visibility: visibility.value,
       ...(senseIndex !== undefined ? { senseIndex } : {}),
       ...(limit !== undefined ? { limit } : {}),
+    },
+  };
+}
+
+function parseReviseVocabSense(
+  args: Record<string, unknown>,
+): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  if (typeof args.vocabId !== "string" || !UUID.test(args.vocabId.trim())) {
+    return fail("INVALID_INPUT", "vocabId must be a valid uuid");
+  }
+  const visibility = requiredVisibility(args.visibility);
+  if (!visibility) return fail("INVALID_INPUT", "visibility must be public or private");
+  if (typeof args.senseIndex !== "number" || !Number.isInteger(args.senseIndex) || args.senseIndex < 0) {
+    return fail("INVALID_INPUT", "senseIndex must be a non-negative integer");
+  }
+  if (!Array.isArray(args.spellings) || args.spellings.length < 1 || args.spellings.length > 8) {
+    return fail("INVALID_INPUT", "spellings must list the kana reading and any kanji this sense accepts");
+  }
+  const spellings: string[] = [];
+  for (const [index, item] of args.spellings.entries()) {
+    if (typeof item !== "string" || item.trim() === "" || [...item.trim()].length > 40) {
+      return fail("INVALID_INPUT", `spellings.${index} must be a non-empty string up to 40 characters`);
+    }
+    const spelling = item.trim();
+    if (!spellings.includes(spelling)) spellings.push(spelling);
+  }
+  return {
+    ok: true,
+    tool: {
+      name: "revise_vocab_sense",
+      vocabId: args.vocabId.trim().toLowerCase(),
+      visibility,
+      senseIndex: args.senseIndex,
+      spellings,
     },
   };
 }

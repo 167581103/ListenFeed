@@ -754,7 +754,7 @@ test("upsert_card requires the kana reading in spellings and accepts kanji writt
   assert.equal(written.ok, true);
 });
 
-test("mergeVocabSenses fills missing spellings and keeps spellings already stored", () => {
+test("mergeVocabSenses fills missing spellings and unions spellings already stored", () => {
   const filled = mergeVocabSenses([{ en: "hard" }], [{ en: "hard", spellings: ["かたい", "硬い", "固い"] }]);
   assert.equal(filled.changed, true);
   assert.deepEqual(filled.senses[0], { en: "hard", spellings: ["かたい", "硬い", "固い"] });
@@ -763,8 +763,22 @@ test("mergeVocabSenses fills missing spellings and keeps spellings already store
     [{ en: "hard", spellings: ["かたい", "硬い", "固い"] }],
     [{ en: "hard", spellings: ["かたい", "堅い"] }],
   );
-  assert.equal(kept.changed, false);
-  assert.deepEqual(kept.senses[0], { en: "hard", spellings: ["かたい", "硬い", "固い"] });
+  assert.equal(kept.changed, true);
+  assert.deepEqual(kept.senses[0], { en: "hard", spellings: ["かたい", "硬い", "固い", "堅い"] });
+
+  const mountain = mergeVocabSenses(
+    [{ "zh-CN": "山间", spellings: ["やまあい", "山あい"] }],
+    [{ "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] }],
+  );
+  assert.equal(mountain.changed, true);
+  assert.deepEqual(mountain.senses[0], { "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] });
+
+  const unchanged = mergeVocabSenses(
+    [{ "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] }],
+    [{ "zh-CN": "山间", spellings: ["山間"] }],
+  );
+  assert.equal(unchanged.changed, false);
+  assert.deepEqual(unchanged.senses[0], { "zh-CN": "山间", spellings: ["やまあい", "山あい", "山間"] });
 
   const replacedKanjiOnly = mergeVocabSenses(
     [{ en: "soba", spellings: ["蕎麦"] }],

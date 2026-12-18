@@ -3,6 +3,7 @@ import test from "node:test";
 import { parseToolCall } from "../lib/mcp-contract";
 import {
   lookupVocabEntries,
+  reviseVocabSense,
   syncGlossaryToRegistry,
   VocabSyncError,
   type VocabDb,
@@ -568,4 +569,93 @@ test("syncGlossaryToRegistry batches an 82-entry glossary into O(1) SQL queries"
   assert.equal(second.stats.matched, 82);
   assert.equal(second.stats.created, 0);
   assert.ok(getQueryCount() <= 6, `expected <= 6 queries for 82 updates, got ${getQueryCount()}`);
+});
+
+test("reviseVocabSense replaces stored spellings and patches card glossary copies", async () => {
+  const vocabId = "00000000-0000-4000-8000-000000000099";
+  let senses: unknown = [{ "zh-CN": "山间", spellings: ["やまあい", "山あい", "山合"] }];
+  const glossary = {
+    yama: {
+      lemma: "山あい",
+      reading: "やまあい",
+      pos: "noun",
+      vocabId,
+      senses,
+    },
+  };
+  const cards = [{ id: "card-1", external_id: "togakushi", glossary }];
+  const aliases: string[] = ["山あい"];
+  let deleted: string[] = [];
+  const db: VocabDb = {
+    async query(text, params = []) {
+      const sql = text.replace(/\s+/g, " ").trim();
+      if (sql.includes("FROM vocab_entries")) {
+        if (params[0] !== vocabId || params[2] !== OWNER_A) return [];
+        return [
+          {
+            id: vocabId,
+            visibility: "private",
+            owner_id: OWNER_A,
+            language: "ja",
+            lemma: "山あい",
+            reading: "やまあい",
+            pos: "noun",
+            homonym_id: 0,
+            canonical_key: "ja:山あい:やまあい:noun",
+            senses,
+            forms: null,
+            external_ref: null,
+          },
+        ];
+      }
+      if (sql.startsWith("UPDATE vocab_entries")) {
+        senses = JSON.parse(String(params[1]));
+        return [];
+      }
+      if (sql.includes("FROM feed_items")) {
+        return cards.map((card) => ({ id: card.id, external_id: card.external_id, glossary: card.glossary }));
+      }
+      if (sql.startsWith("UPDATE feed_items")) {
+        const card = cards.find((item) => item.id === params[0]);
+        if (card) card.glossary = JSON.parse(String(params[1]));
+        return [];
+      }
+      if (sql.startsWith("DELETE FROM vocab_aliases")) {
+        deleted = [...(params[1] as string[])];
+        return [];
+      }
+      if (sql.startsWith("INSERT INTO vocab_aliases")) {
+        aliases.push(String(params[4]));
+        return [];
+      }
+      throw new Error(sql);
+    },
+  };
+
+  const revised = await reviseVocabSense(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    vocabId,
+    senseIndex: 0,
+    spellings: ["やまあい", "山間"],
+  });
+  assert.deepEqual(revised.previousSpellings, ["やまあい", "山あい", "山合"]);
+  assert.deepEqual(revised.spellings, ["やまあい", "山間"]);
+  assert.deepEqual(senses, [{ "zh-CN": "山间", spellings: ["やまあい", "山間"] }]);
+  assert.deepEqual(cards[0]?.glossary.yama.senses, senses);
+  assert.deepEqual(revised.cards, [{ externalId: "togakushi", refs: ["yama"] }]);
+  assert.deepEqual(deleted, ["山合"]);
+  assert.equal(aliases.includes("山間"), true);
+
+  await assert.rejects(
+    () =>
+      reviseVocabSense(db, {
+        visibility: "private",
+        ownerId: OWNER_A,
+        vocabId,
+        senseIndex: 0,
+        spellings: ["山間"],
+      }),
+    (error: unknown) => error instanceof VocabSyncError && error.code === "INVALID_SPELLINGS",
+  );
 });

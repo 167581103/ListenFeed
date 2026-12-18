@@ -348,7 +348,30 @@ test("update_pool requires label or description and allows clearing description 
   }
 });
 
-test("delete_pool validates visibility and slug and toolCatalog exposes all 11 tools", () => {
+test("revise_vocab_sense replaces one sense spellings list", () => {
+  const parsed = parseToolCall("revise_vocab_sense", {
+    vocabId: "11111111-1111-4111-8111-111111111111",
+    visibility: "private",
+    senseIndex: 0,
+    spellings: ["やまあい", "山あい", "山間", "やまあい"],
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok && parsed.tool.name === "revise_vocab_sense") {
+    assert.deepEqual(parsed.tool.spellings, ["やまあい", "山あい", "山間"]);
+  }
+  assert.equal(parseToolCall("revise_vocab_sense", { vocabId: "nope", visibility: "private", senseIndex: 0, spellings: ["やまあい"] }).ok, false);
+  assert.equal(
+    parseToolCall("revise_vocab_sense", {
+      vocabId: "11111111-1111-4111-8111-111111111111",
+      visibility: "private",
+      senseIndex: 0,
+      spellings: [],
+    }).ok,
+    false,
+  );
+});
+
+test("delete_pool validates visibility and slug and toolCatalog exposes all 12 tools", () => {
   const del = parseToolCall("delete_pool", { visibility: "private", slug: "old-pool" });
   assert.equal(del.ok, true);
   if (del.ok && del.tool.name === "delete_pool") {
@@ -369,6 +392,7 @@ test("delete_pool validates visibility and slug and toolCatalog exposes all 11 t
     "get_card",
     "lookup_vocab",
     "get_vocab_occurrences",
+    "revise_vocab_sense",
     "publish_pool",
     "archive_card",
   ]);

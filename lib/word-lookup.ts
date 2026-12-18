@@ -314,8 +314,15 @@ export function mergeVocabSenses(
     const matchIndex = merged.findIndex((candidate) => sensesMatch(candidate, incomingSense));
     if (matchIndex >= 0) {
       const updated = mergeLocalizedSense(glossOf(merged[matchIndex]), glossOf(incomingSense));
-      const writing = writingOf(merged[matchIndex]) ?? writingOf(incomingSense);
-      const writingChanged = writingOf(merged[matchIndex]) == null && writingOf(incomingSense) != null;
+      const storedWriting = writingOf(merged[matchIndex]);
+      const incomingWriting = writingOf(incomingSense);
+      let writing = storedWriting ?? incomingWriting;
+      let writingChanged = storedWriting == null && incomingWriting != null;
+      if (storedWriting && incomingWriting) {
+        const union = unionSpellings(storedWriting.spellings, incomingWriting.spellings);
+        writing = { spellings: union.spellings };
+        writingChanged = union.changed;
+      }
       if (updated.changed || writingChanged) {
         merged[matchIndex] = withWriting(updated.value, writing);
         changed = true;
@@ -375,6 +382,61 @@ export function remapTokensSenseIndex(
 const SPELLING_MAX = 40;
 const SPELLING_COUNT_MAX = 8;
 
+export function parseSenseSpellings(
+  value: unknown,
+  reading: string | undefined,
+): { ok: true; spellings: string[] } | { ok: false; message: string } {
+  const errors: LocalizedIssue[] = [];
+  const spellings = normalizeSpellings(
+    value,
+    "spellings",
+    errors,
+    vocabIssueFor("", "", reading, "", []),
+    reading,
+  );
+  if (!spellings) {
+    return { ok: false, message: errors[0]?.message ?? "spellings lists the kana reading and any kanji this sense accepts" };
+  }
+  return { ok: true, spellings };
+}
+
+export function replaceSenseSpellings(
+  senses: readonly GlossarySense[],
+  senseIndex: number,
+  spellings: readonly string[],
+): GlossarySense[] | null {
+  if (!Number.isInteger(senseIndex) || senseIndex < 0 || senseIndex >= senses.length) return null;
+  return senses.map((sense, index) =>
+    index === senseIndex ? withWriting(glossOf(sense), { spellings: [...spellings] }) : cloneSense(sense),
+  );
+}
+
+export function patchGlossarySpellings(
+  glossary: GlossaryMap,
+  vocabId: string,
+  senseIndex: number,
+  spellings: readonly string[],
+): { glossary: GlossaryMap; refs: string[] } {
+  const refs: string[] = [];
+  let changed = false;
+  const next: GlossaryMap = {};
+  for (const [ref, entry] of Object.entries(glossary)) {
+    if (entry.vocabId !== vocabId) {
+      next[ref] = entry;
+      continue;
+    }
+    const senses = replaceSenseSpellings(entry.senses, senseIndex, spellings);
+    if (!senses) {
+      next[ref] = entry;
+      continue;
+    }
+    changed = true;
+    refs.push(ref);
+    next[ref] = { ...entry, senses };
+  }
+  return { glossary: changed ? next : glossary, refs };
+}
+
 export function senseSpellings(sense: GlossarySense | undefined): string[] {
   if (kanaOnlyField(sense)) return [];
   const spellings = spellingsField(sense);
@@ -392,6 +454,20 @@ function kanaOnlyField(sense: GlossarySense | undefined): boolean {
 function spellingsField(sense: GlossarySense | undefined): string[] | undefined {
   if (!sense || typeof sense !== "object" || !("spellings" in sense) || !Array.isArray(sense.spellings)) return undefined;
   return sense.spellings.filter((item): item is string => typeof item === "string");
+}
+
+function unionSpellings(
+  stored: readonly string[],
+  incoming: readonly string[],
+): { spellings: string[]; changed: boolean } {
+  const seen = new Set(stored);
+  const spellings = [...stored];
+  for (const item of incoming) {
+    if (seen.has(item) || spellings.length >= SPELLING_COUNT_MAX) continue;
+    seen.add(item);
+    spellings.push(item);
+  }
+  return { spellings, changed: spellings.length !== stored.length };
 }
 
 function writingOf(sense: GlossarySense | undefined): { spellings: string[] } | undefined {

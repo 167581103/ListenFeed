@@ -6,10 +6,12 @@ import {
 } from "../../lib/vocab-occurrences";
 import {
   lookupVocabEntries,
+  reviseVocabSense,
   syncGlossaryToRegistry,
   VocabSyncError,
   type VocabDb,
 } from "../../lib/vocab-registry";
+import { rebuildScope } from "./publish";
 import { signAudioUrl } from "./audio";
 import { actorFromRequest, allows, requireScope, type Actor } from "./auth";
 import { createSql, rows, type Sql } from "./db";
@@ -19,6 +21,7 @@ import { resolveAudioEndpoint } from "./private";
 
 type LookupVocabTool = Extract<ParsedTool, { name: "lookup_vocab" }>;
 type OccurrencesTool = Extract<ParsedTool, { name: "get_vocab_occurrences" }>;
+type ReviseVocabTool = Extract<ParsedTool, { name: "revise_vocab_sense" }>;
 type UpsertTool = Extract<ParsedTool, { name: "upsert_card" }>;
 
 const VOCAB_OCCURRENCES_PATH = /^\/vocab\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/occurrences$/i;
@@ -69,6 +72,28 @@ export async function getVocabOccurrencesMcp(sql: Sql, actor: Actor, tool: Occur
   );
   if (!result) throw new ApiError(404, "NOT_FOUND", "Vocabulary entry not found");
   return result;
+}
+
+export async function reviseVocabSenseMcp(env: Env, sql: Sql, actor: Actor, tool: ReviseVocabTool) {
+  if (tool.visibility === "private") requireScope(actor, "private:write");
+  else requireScope(actor, "public:publish");
+  const ownerId = tool.visibility === "private" ? actor.id : null;
+  try {
+    const revised = await reviseVocabSense(asVocabDb(sql), {
+      visibility: tool.visibility,
+      ownerId,
+      vocabId: tool.vocabId,
+      senseIndex: tool.senseIndex,
+      spellings: tool.spellings,
+    });
+    const rebuilt = revised.cards.length > 0 ? await rebuildScope(env, sql, { visibility: tool.visibility, ownerId }) : [];
+    return { ...revised, rebuilt: rebuilt.map((entry) => entry.prefix) };
+  } catch (error) {
+    if (error instanceof VocabSyncError) {
+      throw new ApiError(error.status, error.code, error.message, error.details);
+    }
+    throw error;
+  }
 }
 
 export async function handleVocab(request: Request, env: Env, origin: string | null): Promise<Response> {
