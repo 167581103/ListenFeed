@@ -109,11 +109,15 @@ export type TextToken = {
   senseIndex?: number;
 };
 
+export type GlossarySense =
+  | LocalizedText
+  | (Partial<Record<Locale, string>> & { spellings: string[] });
+
 export type GlossaryEntry = {
   lemma: string;
   reading?: string;
   pos: PosCode;
-  senses: LocalizedText[];
+  senses: GlossarySense[];
   forms?: FormOverride[];
   key?: string;
   vocabId?: string;
@@ -129,7 +133,7 @@ export type ConjugationTag = {
 };
 
 export type RankedSense = {
-  sense: LocalizedText;
+  sense: GlossarySense;
   isActive: boolean;
   originalIndex: number;
 };
@@ -299,27 +303,27 @@ export function deriveVocabKey(
 }
 
 export function mergeVocabSenses(
-  existing: LocalizedText[],
-  incoming: LocalizedText[],
-): { senses: LocalizedText[]; indexMap: number[]; changed: boolean } {
-  const merged: LocalizedText[] = existing.map((sense) =>
-    typeof sense === "string" ? sense : { ...sense },
-  );
+  existing: GlossarySense[],
+  incoming: GlossarySense[],
+): { senses: GlossarySense[]; indexMap: number[]; changed: boolean } {
+  const merged: GlossarySense[] = existing.map((sense) => cloneSense(sense));
   const indexMap: number[] = [];
   let changed = false;
 
   for (const incomingSense of incoming) {
     const matchIndex = merged.findIndex((candidate) => sensesMatch(candidate, incomingSense));
     if (matchIndex >= 0) {
-      const updated = mergeLocalizedSense(merged[matchIndex], incomingSense);
-      if (updated.changed) {
-        merged[matchIndex] = updated.value;
+      const updated = mergeLocalizedSense(glossOf(merged[matchIndex]), glossOf(incomingSense));
+      const spellings = spellingsField(merged[matchIndex]) ?? spellingsField(incomingSense);
+      const spellingsChanged = spellingsField(merged[matchIndex]) == null && spellingsField(incomingSense) != null;
+      if (updated.changed || spellingsChanged) {
+        merged[matchIndex] = applySpellings(updated.value, spellings);
         changed = true;
       }
       indexMap.push(matchIndex);
     } else {
       const appendedIndex = merged.length;
-      merged.push(typeof incomingSense === "string" ? incomingSense : { ...incomingSense });
+      merged.push(cloneSense(incomingSense));
       indexMap.push(appendedIndex);
       changed = true;
     }
@@ -360,18 +364,55 @@ export function remapTokensSenseIndex(
     if (!token.ref) return token;
     const senseMap = refSenseMaps.get(token.ref);
     if (!senseMap) return token;
-    const prevIndex = token.senseIndex ?? 0;
+    if (token.senseIndex == null) return token;
+    const prevIndex = token.senseIndex;
     const mappedIndex = senseMap[prevIndex];
     if (mappedIndex === undefined || mappedIndex === prevIndex) return token;
     return { ...token, senseIndex: mappedIndex };
   });
 }
 
+const SPELLING_MAX = 40;
+const SPELLING_COUNT_MAX = 8;
+
+export function senseSpellings(sense: GlossarySense | undefined): string[] {
+  return spellingsField(sense) ?? [];
+}
+
+export function glossarySpellingsRequired(senses: readonly GlossarySense[]): boolean {
+  return senses.some((sense) => spellingsField(sense) == null);
+}
+
+function spellingsField(sense: GlossarySense | undefined): string[] | undefined {
+  if (!sense || typeof sense !== "object" || !("spellings" in sense) || !Array.isArray(sense.spellings)) return undefined;
+  return sense.spellings.filter((item): item is string => typeof item === "string");
+}
+
+function glossOf(sense: GlossarySense): LocalizedText {
+  if (typeof sense === "string") return sense;
+  const gloss: Partial<Record<Locale, string>> = {};
+  for (const [key, value] of Object.entries(sense)) {
+    if (key === "spellings" || typeof value !== "string") continue;
+    gloss[key as Locale] = value;
+  }
+  return gloss;
+}
+
+function cloneSense(sense: GlossarySense): GlossarySense {
+  return applySpellings(glossOf(sense), spellingsField(sense));
+}
+
+function applySpellings(gloss: LocalizedText, spellings: string[] | undefined): GlossarySense {
+  if (!spellings) return gloss;
+  if (typeof gloss === "string") return { spellings: [...spellings] };
+  return { ...gloss, spellings: [...spellings] };
+}
+
 function normalizeSenseComparable(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function sensesMatch(a: LocalizedText, b: LocalizedText): boolean {
+function sensesMatch(a: GlossarySense, b: GlossarySense): boolean {
   if (typeof a === "string" && typeof b === "string") {
     return normalizeSenseComparable(a) === normalizeSenseComparable(b);
   }
@@ -464,7 +505,7 @@ export function orderConjugations(tags: ConjugationTag[], activeFormId?: FormId)
   return [tags[index], ...tags.slice(0, index), ...tags.slice(index + 1)];
 }
 
-export function orderSenses(senses: LocalizedText[], senseIndex = 0): RankedSense[] {
+export function orderSenses(senses: GlossarySense[], senseIndex = 0): RankedSense[] {
   if (senses.length === 0) return [];
   const safeIndex =
     Number.isInteger(senseIndex) && senseIndex >= 0 && senseIndex < senses.length ? senseIndex : 0;
@@ -510,6 +551,97 @@ export function resolveExternalDictionary(
     };
   }
   return { name: "Wiktionary", url: `https://en.wiktionary.org/wiki/${query}` };
+}
+
+function vocabIssueFor(
+  ref: string,
+  lemma: string,
+  reading: string | undefined,
+  pos: unknown,
+  senses: unknown,
+) {
+  return {
+    ref,
+    lemma,
+    ...(reading ? { reading } : {}),
+    pos: typeof pos === "string" ? pos : "",
+    senses: describeVocabSenses(senses),
+  };
+}
+
+function describeVocabSenses(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.map((sense, index) => {
+    if (typeof sense === "string") return { index, gloss: sense, spellings: null };
+    if (!sense || typeof sense !== "object" || Array.isArray(sense)) return { index, gloss: null, spellings: null };
+    const row = sense as Record<string, unknown>;
+    const gloss: Partial<Record<Locale, string>> = {};
+    for (const [key, item] of Object.entries(row)) {
+      if (key === "spellings" || typeof item !== "string") continue;
+      gloss[key as Locale] = item;
+    }
+    const spellings = Array.isArray(row.spellings)
+      ? row.spellings.filter((item): item is string => typeof item === "string")
+      : null;
+    return { index, gloss, spellings };
+  });
+}
+
+function normalizeGlossarySense(
+  value: unknown,
+  path: string,
+  errors: LocalizedIssue[],
+  vocab: ReturnType<typeof vocabIssueFor>,
+): GlossarySense | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    errors.push({ path, message: "sense must be an object with locale glosses and spellings", vocab });
+    return null;
+  }
+  const row = value as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(row, "spellings")) {
+    errors.push({
+      path: `${path}.spellings`,
+      message: "spellings is required; use [] when this sense accepts no kanji",
+      vocab,
+    });
+    return null;
+  }
+  const spellings = normalizeSpellings(row.spellings, `${path}.spellings`, errors);
+  if (spellings == null) return null;
+  const glossInput: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(row)) {
+    if (key === "spellings") continue;
+    glossInput[key] = item;
+  }
+  const gloss = normalizeLocalizedText(glossInput, path, errors, { required: true });
+  if (gloss == null || typeof gloss === "string") return null;
+  return { ...gloss, spellings };
+}
+
+function normalizeSpellings(value: unknown, path: string, errors: LocalizedIssue[]): string[] | null {
+  if (!Array.isArray(value)) {
+    errors.push({ path, message: "spellings must be an array of accepted writings; use [] when this sense accepts no kanji" });
+    return null;
+  }
+  if (value.length > SPELLING_COUNT_MAX) {
+    errors.push({ path, message: `spellings must contain at most ${SPELLING_COUNT_MAX} items` });
+    return null;
+  }
+  const spellings: string[] = [];
+  const seen = new Set<string>();
+  let failed = false;
+  for (const [index, item] of value.entries()) {
+    if (typeof item !== "string" || item.trim() === "" || [...item.trim()].length > SPELLING_MAX) {
+      errors.push({ path: `${path}.${index}`, message: `spelling must be a non-empty string up to ${SPELLING_MAX} characters` });
+      failed = true;
+      continue;
+    }
+    const spelling = item.trim();
+    if (seen.has(spelling)) continue;
+    seen.add(spelling);
+    spellings.push(spelling);
+  }
+  return failed ? null : spellings;
 }
 
 export function normalizeGlossary(
@@ -565,15 +697,14 @@ export function normalizeGlossary(
       entryFailed = true;
     }
 
-    const senses: LocalizedText[] = [];
+    const senses: GlossarySense[] = [];
+    const vocab = vocabIssueFor(id, lemma, reading, row.pos, row.senses);
     if (!Array.isArray(row.senses) || row.senses.length === 0) {
-      errors.push({ path: `${entryPath}.senses`, message: "senses must be a non-empty array" });
+      errors.push({ path: `${entryPath}.senses`, message: "senses must be a non-empty array", vocab });
       entryFailed = true;
     } else {
       for (const [index, sense] of row.senses.entries()) {
-        const parsed = normalizeLocalizedText(sense, `${entryPath}.senses.${index}`, errors, {
-          required: true,
-        });
+        const parsed = normalizeGlossarySense(sense, `${entryPath}.senses.${index}`, errors, vocab);
         if (parsed == null) entryFailed = true;
         else senses.push(parsed);
       }
@@ -871,10 +1002,28 @@ export function validateTokenGlossaryRefs(
       });
       continue;
     }
-    if (token.senseIndex != null && token.senseIndex >= entry.senses.length) {
+    const vocab = {
+      ref: token.ref,
+      lemma: entry.lemma,
+      ...(entry.reading ? { reading: entry.reading } : {}),
+      pos: entry.pos,
+      senses: entry.senses.map((sense, index) => ({
+        index,
+        gloss: glossOf(sense),
+        spellings: spellingsField(sense) ?? null,
+      })),
+    };
+    if (token.senseIndex == null) {
+      errors.push({
+        path: `${tokenPath}.senseIndex`,
+        message: "senseIndex is required when ref is set",
+        vocab,
+      });
+    } else if (token.senseIndex >= entry.senses.length) {
       errors.push({
         path: `${tokenPath}.senseIndex`,
         message: `senseIndex must be less than glossary.${token.ref}.senses length (${entry.senses.length})`,
+        vocab,
       });
     }
     if (token.formId != null || (token.formChain && token.formChain.length > 0)) {
@@ -1134,6 +1283,34 @@ function applyFormChain(surface: string, pos: PosCode, chain: readonly FormId[])
     if (ICHIDAN_RESULT_FORMS.has(formId) && current.endsWith("る")) currentPos = "v1";
   }
   return current;
+}
+
+export function dictationSurfacesForToken(
+  token: Pick<TextToken, "text" | "reading" | "formId" | "formChain" | "senseIndex">,
+  entry: Pick<GlossaryEntry, "lemma" | "reading" | "pos" | "senses"> | undefined,
+): string[] {
+  const text = orthographicCore(token.text);
+  const forms: string[] = [];
+  if (text) forms.push(text);
+  const reading = token.reading?.trim();
+  if (reading) forms.push(reading);
+  else {
+    const derived = sentenceReadingForToken(token, entry);
+    if (derived) forms.push(derived);
+  }
+  if (
+    entry &&
+    token.senseIndex != null &&
+    token.senseIndex >= 0 &&
+    token.senseIndex < entry.senses.length
+  ) {
+    const chain = token.formChain && token.formChain.length > 0 ? token.formChain : [token.formId ?? "dict"];
+    for (const spelling of senseSpellings(entry.senses[token.senseIndex])) {
+      const surface = applyFormChain(spelling, entry.pos, chain);
+      if (surface) forms.push(orthographicCore(surface));
+    }
+  }
+  return [...new Set(forms.filter((form) => form !== ""))];
 }
 
 /** Kana pronunciation of this token in the sentence, derived from the glossary reading and the token's form. */

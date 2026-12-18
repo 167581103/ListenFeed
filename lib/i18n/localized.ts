@@ -3,7 +3,21 @@ import { DEFAULT_LOCALE, SUPPORTED_LOCALES, isSupportedLocale, type Locale } fro
 export type LocalizedText = string | Partial<Record<Locale, string>>;
 export type LocalizedTerms = string[] | Partial<Record<Locale, string[]>>;
 
-export type LocalizedIssue = { path: string; message: string };
+export type VocabIssueSense = {
+  index: number;
+  gloss: LocalizedText | null;
+  spellings: string[] | null;
+};
+
+export type VocabIssue = {
+  ref?: string;
+  lemma: string;
+  reading?: string;
+  pos: string;
+  senses: VocabIssueSense[];
+};
+
+export type LocalizedIssue = { path: string; message: string; vocab?: VocabIssue };
 
 const LOCALE_LIST = SUPPORTED_LOCALES.join(", ");
 

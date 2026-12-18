@@ -334,6 +334,88 @@ test("dictation accepts normalized English and Japanese kana readings", () => {
   assert.equal(checkDictation("たちゅうです", name, undefined, "ja").ok, false);
 });
 
+test("dictation accepts the selected sense spellings and rejects another sense or reading", () => {
+  const glossary: GlossaryMap = {
+    katai: {
+      lemma: "堅い",
+      reading: "かたい",
+      pos: "adj-i",
+      senses: [
+        { en: "hard", spellings: ["硬い", "固い"] },
+        { en: "firm", spellings: ["堅い"] },
+      ],
+    },
+    oishii: {
+      lemma: "おいしい",
+      reading: "おいしい",
+      pos: "adj-i",
+      senses: [{ en: "delicious", spellings: ["美味しい"] }],
+    },
+    soba: {
+      lemma: "そば",
+      reading: "そば",
+      pos: "noun",
+      senses: [{ en: "soba", spellings: ["蕎麦"] }],
+    },
+    yuumei: {
+      lemma: "有名",
+      reading: "ゆうめい",
+      pos: "adj-na",
+      senses: [{ en: "famous", spellings: ["有名"] }],
+    },
+    iu: {
+      lemma: "言う",
+      reading: "いう",
+      pos: "v5u",
+      senses: [{ en: "to say", spellings: ["言う"] }],
+    },
+  };
+  const line = segment({
+    line: "硬い蕎麦が有名です",
+    tokens: [
+      { text: "硬い", ref: "katai", senseIndex: 0, reading: "かたい" },
+      { text: "蕎麦", ref: "soba", senseIndex: 0, reading: "そば" },
+      { text: "が" },
+      { text: "有名", ref: "yuumei", senseIndex: 0, reading: "ゆうめい" },
+      { text: "です" },
+    ],
+  });
+  assert.equal(checkDictation("かたいそばがゆうめいです", line, glossary, "ja").ok, true);
+  assert.equal(checkDictation("固い蕎麦が有名です", line, glossary, "ja").ok, true);
+  assert.equal(checkDictation("堅い蕎麦が有名です", line, glossary, "ja").ok, false);
+  assert.equal(checkDictation("かたいそばがゆうみょうです", line, glossary, "ja").ok, false);
+
+  const kana = segment({
+    line: "おいしいそば",
+    tokens: [
+      { text: "おいしい", ref: "oishii", senseIndex: 0 },
+      { text: "そば", ref: "soba", senseIndex: 0 },
+    ],
+  });
+  assert.equal(checkDictation("美味しい蕎麦", kana, glossary, "ja").ok, true);
+  assert.equal(checkDictation("おいしいそば", kana, glossary, "ja").ok, true);
+
+  const firm = segment({
+    line: "堅い",
+    tokens: [{ text: "堅い", ref: "katai", senseIndex: 1, reading: "かたい" }],
+  });
+  assert.equal(checkDictation("かたい", firm, glossary, "ja").ok, true);
+  assert.equal(checkDictation("硬い", firm, glossary, "ja").ok, false);
+
+  const ba = segment({
+    line: "いえば",
+    tokens: [{ text: "いえば", ref: "iu", formId: "ba", senseIndex: 0 }],
+  });
+  assert.equal(checkDictation("言えば", ba, glossary, "ja").ok, true);
+  assert.equal(checkDictation("いう", ba, glossary, "ja").ok, false);
+
+  const unindexed = segment({
+    line: "おいしい",
+    tokens: [{ text: "おいしい", ref: "oishii" }],
+  });
+  assert.equal(checkDictation("美味しい", unindexed, glossary, "ja").ok, false);
+});
+
 test("dictation blocks keep function words separate and grade each block", () => {
   const english = segment({ line: "I went to the store." });
   const englishBlocks = buildDictationBlocks(english, undefined, "en");

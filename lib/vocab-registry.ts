@@ -1,7 +1,7 @@
 import type { TranscriptLine } from "./feed-types";
-import type { LocalizedText } from "./i18n";
 import {
   deriveVocabKey,
+  glossarySpellingsRequired,
   mergeFormOverrides,
   mergeVocabSenses,
   normalizeHomonymId,
@@ -10,6 +10,7 @@ import {
   type FormOverride,
   type GlossaryEntry,
   type GlossaryMap,
+  type GlossarySense,
   type PosCode,
   type TextToken,
 } from "./word-lookup";
@@ -34,7 +35,8 @@ export type VocabLookupMatch = {
   reading?: string;
   pos: PosCode;
   homonymId: number;
-  senses: LocalizedText[];
+  senses: GlossarySense[];
+  spellingsRequired: boolean;
   forms?: FormOverride[];
   externalRef?: string;
   matchedBy: "lemma" | "alias" | "reading";
@@ -68,7 +70,7 @@ type VocabEntryRow = {
   pos: PosCode;
   homonymId: number;
   canonicalKey: string;
-  senses: LocalizedText[];
+  senses: GlossarySense[];
   forms?: FormOverride[];
   externalRef?: string;
 };
@@ -405,7 +407,7 @@ export async function syncGlossaryToRegistry(
         pos: PosCode;
         homonymId: number;
         canonicalKey: string;
-        senses: LocalizedText[];
+        senses: GlossarySense[];
         forms?: FormOverride[];
         externalRef?: string;
       }
@@ -641,7 +643,7 @@ async function insertVocabRowsBatch(
     pos: PosCode;
     homonymId: number;
     canonicalKey: string;
-    senses: LocalizedText[];
+    senses: GlossarySense[];
     forms?: FormOverride[];
     externalRef?: string;
   }[],
@@ -748,7 +750,7 @@ async function insertVocabAliasesBatch(db: VocabDb, aliases: AliasToEnsure[]): P
 
 function buildAlignedEntry(
   row: VocabEntryRow,
-  senses: LocalizedText[],
+  senses: GlossarySense[],
   forms: FormOverride[] | undefined,
   externalRef: string | undefined,
 ): GlossaryEntry {
@@ -798,7 +800,7 @@ function parseVocabRow(raw: Record<string, unknown>): VocabEntryRow | null {
   if (typeof raw.id !== "string" || typeof raw.lemma !== "string" || typeof raw.pos !== "string") {
     return null;
   }
-  const senses = Array.isArray(raw.senses) ? (raw.senses as LocalizedText[]) : [];
+  const senses = Array.isArray(raw.senses) ? (raw.senses as GlossarySense[]) : [];
   const forms = Array.isArray(raw.forms) && raw.forms.length > 0 ? (raw.forms as FormOverride[]) : undefined;
   return {
     id: raw.id,
@@ -826,6 +828,7 @@ function toLookupMatch(row: VocabEntryRow, matchedBy: VocabLookupMatch["matchedB
     pos: row.pos,
     homonymId: row.homonymId,
     senses: row.senses,
+    spellingsRequired: glossarySpellingsRequired(row.senses),
     ...(row.forms && row.forms.length > 0 ? { forms: row.forms } : {}),
     ...(row.externalRef ? { externalRef: row.externalRef } : {}),
     matchedBy,

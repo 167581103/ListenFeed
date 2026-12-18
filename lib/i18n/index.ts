@@ -27,6 +27,8 @@ export {
   type LocalizedIssue,
   type LocalizedTerms,
   type LocalizedText,
+  type VocabIssue,
+  type VocabIssueSense,
 } from "./localized";
 export type { MessageCatalog, MessageKey } from "./messages/zh-CN";
 

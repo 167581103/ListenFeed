@@ -161,6 +161,24 @@ export function toolCatalog(): unknown[] {
     ],
   });
 
+  const glossarySenseSchema = () => ({
+    type: "object",
+    additionalProperties: false,
+    required: ["spellings"],
+    description:
+      "Locale glosses for one sense, plus spellings: the writings dictation accepts for this sense. spellings is [] when the sense accepts no kanji.",
+    properties: {
+      en: { type: "string" },
+      "zh-CN": { type: "string" },
+      ja: { type: "string" },
+      spellings: {
+        type: "array",
+        maxItems: 8,
+        items: { type: "string", minLength: 1, maxLength: 40 },
+      },
+    },
+  });
+
   const localizedTermsSchema = {
     description: `Plain string array or locale map keyed by ${SUPPORTED_LOCALES.join(", ")}.`,
     oneOf: [
@@ -252,7 +270,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "upsert_card",
       description:
-        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. On each transcript token whose spelling differs from its pronunciation in this sentence, set reading to that hiragana or katakana pronunciation.",
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. Each sense is an object of locale glosses plus required spellings, the writings accepted for that sense; spellings is [] when the sense accepts no kanji. A token with ref requires senseIndex, the index of the sense for this occurrence. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain.",
       inputSchema: {
         type: "object",
         required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
@@ -297,7 +315,11 @@ export function toolCatalog(): unknown[] {
                         description:
                           "Ordered pure inflection chain for compound verb forms, e.g. [\"passive\", \"te\"] for 言われて. Split Vて + auxiliary verbs like います into separate tokens rather than putting aspect in formChain.",
                       },
-                      senseIndex: { type: "integer", minimum: 0 },
+                      senseIndex: {
+                        type: "integer",
+                        minimum: 0,
+                        description: "Required when ref is set. Index of the sense whose gloss and spellings apply to this token.",
+                      },
                     },
                   },
                 },
@@ -331,7 +353,7 @@ export function toolCatalog(): unknown[] {
                 lemma: { type: "string" },
                 reading: { type: "string" },
                 pos: { type: "string", enum: [...POS_CODES] },
-                senses: { type: "array", minItems: 1, items: localizedTextSchema() },
+                senses: { type: "array", minItems: 1, items: glossarySenseSchema() },
                 forms: {
                   type: "array",
                   items: {
@@ -373,7 +395,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "lookup_vocab",
       description:
-        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering.",
+        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering. A match with spellingsRequired still returns the entry; fill each sense's spellings before upsert_card.",
       inputSchema: {
         type: "object",
         required: ["language", "candidates"],

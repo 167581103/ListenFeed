@@ -1,6 +1,6 @@
 import type { ListeningSegment } from "./listening-segments";
 import { resolveLocalizedTerms, resolveLocalizedText, type Locale } from "./i18n";
-import { orderSenses, type GlossaryMap, type PosCode, type TextToken } from "./word-lookup";
+import { dictationSurfacesForToken, orderSenses, type GlossaryMap, type PosCode, type TextToken } from "./word-lookup";
 
 export type WordTile = { id: string; text: string };
 
@@ -120,7 +120,6 @@ export function checkDictation(
   glossary?: GlossaryMap,
   language?: string,
 ): DictationCheckResult {
-  void glossary;
   const line = segment.line ?? "";
   const normalizedInput = normalizeLoose(input);
   const normalizedExpected = normalizeLoose(line);
@@ -128,7 +127,7 @@ export function checkDictation(
   const expectedCompact = normalizedExpected.replace(/ /g, "");
   const lineHasSpaces = /\s/u.test(line.normalize("NFKC"));
   const directOk = lineHasSpaces ? normalizedInput === normalizedExpected : inputCompact === expectedCompact;
-  const chunks = dictationChunks(segment, language);
+  const chunks = dictationChunks(segment, language, glossary);
   const scanned = alignCompact(chunks, inputCompact);
   const consumed = chunks.length > 0 && scanned.rest === "" && scanned.matched.every((word) => word.matched);
   const ok = lineHasSpaces ? directOk : directOk || consumed;
@@ -852,14 +851,14 @@ type DictationChunk = { text: string; forms: string[] };
 function dictationChunks(
   segment: Pick<ListeningSegment, "line" | "tokens">,
   language: string | undefined,
+  glossary: GlossaryMap | undefined,
 ): DictationChunk[] {
   if (segment.tokens && segment.tokens.length > 0) {
     return segment.tokens.flatMap((token) => {
       const text = coreText(token.text);
       if (!text) return [];
-      const forms = [normalizeCompact(text)];
-      const reading = token.reading ? normalizeCompact(token.reading) : "";
-      if (reading) forms.push(reading);
+      const entry = token.ref ? glossary?.[token.ref] : undefined;
+      const forms = dictationSurfacesForToken(token, entry).map((form) => normalizeCompact(form));
       return [{ text, forms: [...new Set(forms.filter((form) => form !== ""))] }];
     });
   }

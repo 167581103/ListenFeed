@@ -1580,8 +1580,17 @@ body {
 }
 
 .word-lookup-sense-text {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+}
+
+.word-lookup-sense-spellings {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .word-lookup-sense-count {
