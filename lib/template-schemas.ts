@@ -99,7 +99,7 @@ export function templateCatalog(): unknown {
     },
     wordLookup: {
       description:
-        "Card-level glossary and per-line tokens whose text concatenates exactly to line / blocks[].text. Each sense carries locale glosses and exactly one writing choice: spellings lists the writings that sense accepts, or kanaOnly is true when it accepts none. glossary.reading is the dictionary-form reading of the lemma. A token with ref requires senseIndex. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain. Conjugation strips are computed from lemma + pos, with the active form first.",
+        "Card-level glossary and per-line tokens whose text concatenates exactly to line / blocks[].text. Each sense carries locale glosses and spellings. spellings lists the kana reading and any kanji this sense accepts. The kana reading is required, and each kanji is written by hand. glossary.reading is the dictionary-form reading of the lemma. A token with ref requires senseIndex. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain. Conjugation strips are computed from lemma + pos, with the active form first.",
       posCodes: [...POS_CODES],
       formIds: [...FORM_IDS],
     },

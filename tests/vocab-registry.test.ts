@@ -291,13 +291,13 @@ test("upsert_card rejects duplicate lexemes within the same card unless disambig
     audioAssetId,
     data: baseData,
     glossary: {
-      hashi_bridge: { lemma: "はし", reading: "はし", pos: "noun", senses: [{ en: "bridge", spellings: ["橋"] }] },
+      hashi_bridge: { lemma: "はし", reading: "はし", pos: "noun", senses: [{ en: "bridge", spellings: ["はし", "橋"] }] },
       hashi_chopsticks: {
         lemma: "はし",
         reading: "はし",
         pos: "noun",
         homonymId: 1,
-        senses: [{ en: "chopsticks", spellings: ["箸"] }],
+        senses: [{ en: "chopsticks", spellings: ["はし", "箸"] }],
       },
     },
     transcript: [],
