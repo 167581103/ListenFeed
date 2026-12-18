@@ -41,10 +41,10 @@ jobs:
       - name: Deploy preview Worker
         if: github.event_name == 'pull_request'
         working-directory: worker
-        run: npx wrangler deploy --name listenfeed-api-preview
+        run: npx wrangler deploy --name listenfeed-api-preview --domain api-preview.listenfeed.online
       - name: Check preview Worker
         if: github.event_name == 'pull_request'
-        run: curl --fail --silent --show-error https://listenfeed-api-preview.167581103a.workers.dev/health
+        run: curl --fail --silent --show-error https://api-preview.listenfeed.online/health
       - name: Deploy production Worker
         if: github.event_name == 'push'
         working-directory: worker
