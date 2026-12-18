@@ -111,7 +111,8 @@ export type TextToken = {
 
 export type GlossarySense =
   | LocalizedText
-  | (Partial<Record<Locale, string>> & { spellings: string[] });
+  | (Partial<Record<Locale, string>> & { spellings: string[] })
+  | (Partial<Record<Locale, string>> & { kanaOnly: true });
 
 export type GlossaryEntry = {
   lemma: string;
@@ -314,10 +315,10 @@ export function mergeVocabSenses(
     const matchIndex = merged.findIndex((candidate) => sensesMatch(candidate, incomingSense));
     if (matchIndex >= 0) {
       const updated = mergeLocalizedSense(glossOf(merged[matchIndex]), glossOf(incomingSense));
-      const spellings = spellingsField(merged[matchIndex]) ?? spellingsField(incomingSense);
-      const spellingsChanged = spellingsField(merged[matchIndex]) == null && spellingsField(incomingSense) != null;
-      if (updated.changed || spellingsChanged) {
-        merged[matchIndex] = applySpellings(updated.value, spellings);
+      const writing = writingOf(merged[matchIndex]) ?? writingOf(incomingSense);
+      const writingChanged = writingOf(merged[matchIndex]) == null && writingOf(incomingSense) != null;
+      if (updated.changed || writingChanged) {
+        merged[matchIndex] = withWriting(updated.value, writing);
         changed = true;
       }
       indexMap.push(matchIndex);
@@ -376,16 +377,29 @@ const SPELLING_MAX = 40;
 const SPELLING_COUNT_MAX = 8;
 
 export function senseSpellings(sense: GlossarySense | undefined): string[] {
-  return spellingsField(sense) ?? [];
+  if (kanaOnlyField(sense)) return [];
+  const spellings = spellingsField(sense);
+  return spellings && spellings.length > 0 ? spellings : [];
 }
 
 export function glossarySpellingsRequired(senses: readonly GlossarySense[]): boolean {
-  return senses.some((sense) => spellingsField(sense) == null);
+  return senses.some((sense) => writingOf(sense) == null);
+}
+
+function kanaOnlyField(sense: GlossarySense | undefined): boolean {
+  return !!sense && typeof sense === "object" && "kanaOnly" in sense && sense.kanaOnly === true;
 }
 
 function spellingsField(sense: GlossarySense | undefined): string[] | undefined {
   if (!sense || typeof sense !== "object" || !("spellings" in sense) || !Array.isArray(sense.spellings)) return undefined;
   return sense.spellings.filter((item): item is string => typeof item === "string");
+}
+
+function writingOf(sense: GlossarySense | undefined): { kanaOnly: true } | { spellings: string[] } | undefined {
+  if (kanaOnlyField(sense)) return { kanaOnly: true };
+  const spellings = spellingsField(sense);
+  if (spellings && spellings.length > 0) return { spellings: [...spellings] };
+  return undefined;
 }
 
 function glossOf(sense: GlossarySense): LocalizedText {
@@ -399,13 +413,25 @@ function glossOf(sense: GlossarySense): LocalizedText {
 }
 
 function cloneSense(sense: GlossarySense): GlossarySense {
-  return applySpellings(glossOf(sense), spellingsField(sense));
+  return withWriting(glossOf(sense), writingOf(sense));
 }
 
 function applySpellings(gloss: LocalizedText, spellings: string[] | undefined): GlossarySense {
   if (!spellings) return gloss;
   if (typeof gloss === "string") return { spellings: [...spellings] };
   return { ...gloss, spellings: [...spellings] };
+}
+
+function withWriting(
+  gloss: LocalizedText,
+  writing: { kanaOnly: true } | { spellings: string[] } | undefined,
+): GlossarySense {
+  if (!writing) return gloss;
+  if ("kanaOnly" in writing) {
+    if (typeof gloss === "string") return { kanaOnly: true };
+    return { ...gloss, kanaOnly: true };
+  }
+  return applySpellings(gloss, writing.spellings);
 }
 
 function normalizeSenseComparable(text: string): string {
@@ -577,13 +603,19 @@ function describeVocabSenses(value: unknown) {
     const row = sense as Record<string, unknown>;
     const gloss: Partial<Record<Locale, string>> = {};
     for (const [key, item] of Object.entries(row)) {
-      if (key === "spellings" || typeof item !== "string") continue;
+      if (key === "spellings" || key === "kanaOnly" || typeof item !== "string") continue;
       gloss[key as Locale] = item;
     }
+    const kanaOnly = row.kanaOnly === true;
     const spellings = Array.isArray(row.spellings)
       ? row.spellings.filter((item): item is string => typeof item === "string")
       : null;
-    return { index, gloss, spellings };
+    return {
+      index,
+      gloss,
+      spellings: kanaOnly ? null : spellings,
+      ...(kanaOnly ? { kanaOnly: true as const } : {}),
+    };
   });
 }
 
@@ -594,33 +626,61 @@ function normalizeGlossarySense(
   vocab: ReturnType<typeof vocabIssueFor>,
 ): GlossarySense | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    errors.push({ path, message: "sense must be an object with locale glosses and spellings", vocab });
+    errors.push({ path, message: "sense must be an object with locale glosses and spellings or kanaOnly", vocab });
     return null;
   }
   const row = value as Record<string, unknown>;
-  if (!Object.prototype.hasOwnProperty.call(row, "spellings")) {
+  const hasSpellings = Object.prototype.hasOwnProperty.call(row, "spellings");
+  const kanaOnly = row.kanaOnly === true;
+  if (row.kanaOnly != null && row.kanaOnly !== true) {
+    errors.push({ path: `${path}.kanaOnly`, message: "kanaOnly must be true", vocab });
+    return null;
+  }
+  if (kanaOnly && hasSpellings) {
     errors.push({
-      path: `${path}.spellings`,
-      message: "spellings is required; use [] when this sense accepts no kanji",
+      path,
+      message: "a kanaOnly sense has no spellings",
       vocab,
     });
     return null;
   }
-  const spellings = normalizeSpellings(row.spellings, `${path}.spellings`, errors);
-  if (spellings == null) return null;
+  if (!kanaOnly && !hasSpellings) {
+    errors.push({
+      path,
+      message: "set spellings to the accepted writings, or kanaOnly: true when this sense has none",
+      vocab,
+    });
+    return null;
+  }
+  const spellings = kanaOnly ? undefined : normalizeSpellings(row.spellings, `${path}.spellings`, errors, vocab);
+  if (!kanaOnly && spellings == null) return null;
   const glossInput: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(row)) {
-    if (key === "spellings") continue;
+    if (key === "spellings" || key === "kanaOnly") continue;
     glossInput[key] = item;
   }
   const gloss = normalizeLocalizedText(glossInput, path, errors, { required: true });
   if (gloss == null || typeof gloss === "string") return null;
-  return { ...gloss, spellings };
+  if (kanaOnly) return { ...gloss, kanaOnly: true };
+  return { ...gloss, spellings: spellings ?? [] };
 }
 
-function normalizeSpellings(value: unknown, path: string, errors: LocalizedIssue[]): string[] | null {
+function normalizeSpellings(
+  value: unknown,
+  path: string,
+  errors: LocalizedIssue[],
+  vocab: ReturnType<typeof vocabIssueFor>,
+): string[] | null {
   if (!Array.isArray(value)) {
-    errors.push({ path, message: "spellings must be an array of accepted writings; use [] when this sense accepts no kanji" });
+    errors.push({ path, message: "spellings must be an array of accepted writings", vocab });
+    return null;
+  }
+  if (value.length === 0) {
+    errors.push({
+      path,
+      message: "spellings must list at least one writing; set kanaOnly: true when this sense has none",
+      vocab,
+    });
     return null;
   }
   if (value.length > SPELLING_COUNT_MAX) {
@@ -1007,11 +1067,15 @@ export function validateTokenGlossaryRefs(
       lemma: entry.lemma,
       ...(entry.reading ? { reading: entry.reading } : {}),
       pos: entry.pos,
-      senses: entry.senses.map((sense, index) => ({
-        index,
-        gloss: glossOf(sense),
-        spellings: spellingsField(sense) ?? null,
-      })),
+      senses: entry.senses.map((sense, index) => {
+        const kanaOnly = kanaOnlyField(sense);
+        return {
+          index,
+          gloss: glossOf(sense),
+          spellings: kanaOnly ? null : (spellingsField(sense) ?? null),
+          ...(kanaOnly ? { kanaOnly: true as const } : {}),
+        };
+      }),
     };
     if (token.senseIndex == null) {
       errors.push({

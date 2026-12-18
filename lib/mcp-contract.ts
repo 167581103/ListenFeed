@@ -164,18 +164,19 @@ export function toolCatalog(): unknown[] {
   const glossarySenseSchema = () => ({
     type: "object",
     additionalProperties: false,
-    required: ["spellings"],
     description:
-      "Locale glosses for one sense, plus spellings: the writings dictation accepts for this sense. spellings is [] when the sense accepts no kanji.",
+      "Locale glosses for one sense. Set spellings to the writings this sense accepts, or set kanaOnly: true when it accepts none. Do not send both. An empty spellings array is invalid.",
     properties: {
       en: { type: "string" },
       "zh-CN": { type: "string" },
       ja: { type: "string" },
       spellings: {
         type: "array",
+        minItems: 1,
         maxItems: 8,
         items: { type: "string", minLength: 1, maxLength: 40 },
       },
+      kanaOnly: { type: "boolean", const: true },
     },
   });
 
@@ -270,7 +271,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "upsert_card",
       description:
-        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. Each sense is an object of locale glosses plus required spellings, the writings accepted for that sense; spellings is [] when the sense accepts no kanji. A token with ref requires senseIndex, the index of the sense for this occurrence. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain.",
+        "Write one card for an external id, after its audio is in R2. Read listenfeed://templates for template schemas and i18n rules: for composite@1, provide learner-facing text fields (title, summary, notes, prompt, option labels, transcript speaker/translation/terms) as locale maps keyed by en, zh-CN, and ja (including en). Before minting new glossary entries, call lookup_vocab to reuse existing canonical vocabId, lemma, reading, pos, and senses ordering. Each sense has locale glosses and exactly one writing choice: spellings lists the writings that sense accepts, or kanaOnly is true when it accepts none. Do not send both, and do not send an empty spellings array. A token with ref requires senseIndex, the index of the sense for this occurrence. token.reading is the hiragana or katakana pronunciation of that token in this sentence. Dictation accepts the token text, token.reading when set, and each spelling of the selected sense after formId or formChain.",
       inputSchema: {
         type: "object",
         required: ["externalId", "visibility", "tags", "templateId", "templateVersion", "audioAssetId", "data"],
@@ -395,7 +396,7 @@ export function toolCatalog(): unknown[] {
     {
       name: "lookup_vocab",
       description:
-        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering. A match with spellingsRequired still returns the entry; fill each sense's spellings before upsert_card.",
+        "Look up existing canonical vocabulary entries (by lemma, reading, or orthography/kana alias) before calling upsert_card so new cards reuse canonical vocabId, lemma, reading, pos, and append-only senses ordering. A match with spellingsRequired still returns the entry. Before upsert_card, give each sense a non-empty spellings list or kanaOnly: true.",
       inputSchema: {
         type: "object",
         required: ["language", "candidates"],

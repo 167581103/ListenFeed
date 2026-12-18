@@ -7,6 +7,7 @@ export type VocabIssueSense = {
   index: number;
   gloss: LocalizedText | null;
   spellings: string[] | null;
+  kanaOnly?: true;
 };
 
 export type VocabIssue = {
