@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { ListeningPracticeMode } from "@/lib/learning-store";
 import type { ListeningSegment } from "@/lib/listening-segments";
 import {
@@ -82,6 +82,11 @@ export function ListeningPractice({
   const { t } = useI18n();
   const modes = allowBlind ? MODES : MODES.filter((item) => item !== "blind");
   const activeMode: ListeningPracticeMode = modes.includes(mode) ? mode : modes[0];
+  const hardButton = (
+    <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
+      {isHard ? t("practice.markedHard") : t("practice.markHard")}
+    </button>
+  );
 
   return (
     <div className="practice" onPointerDown={keepInteractivePointer}>
@@ -116,14 +121,11 @@ export function ListeningPractice({
           language={language}
           onSolved={onSolved}
           onMissed={onMissed}
+          tools={hardButton}
         />
       )}
       {activeMode === "blind" && <p className="practice-hint">{t("practice.blindHint")}</p>}
-      <div className="practice-tools">
-        <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
-          {isHard ? t("practice.markedHard") : t("practice.markHard")}
-        </button>
-      </div>
+      {activeMode !== "dictation" && <div className="practice-tools">{hardButton}</div>}
     </div>
   );
 }
@@ -392,12 +394,14 @@ function Dictation({
   language,
   onSolved,
   onMissed,
+  tools,
 }: {
   segment: ListeningSegment;
   glossary?: GlossaryMap;
   language?: string;
   onSolved?: () => void;
   onMissed?: () => void;
+  tools: ReactNode;
 }) {
   const { t } = useI18n();
   const [value, setValue] = useState("");
@@ -456,38 +460,58 @@ function Dictation({
   const className = ["practice-input", solved ? "hit" : "", missed ? "miss" : ""].filter(Boolean).join(" ");
 
   return (
-    <div className="practice-dictation-block">
-      <textarea
-        ref={inputRef}
-        className={className}
-        value={solved ? segment.line : value}
-        rows={1}
-        placeholder={t("practice.dictationPlaceholder")}
-        enterKeyHint="done"
-        autoCapitalize="off"
-        autoCorrect="off"
-        autoComplete="off"
-        spellCheck={false}
-        aria-label={t("practice.dictationPlaceholder")}
-        aria-invalid={missed ? true : undefined}
-        readOnly={solved}
-        onCompositionStart={() => {
-          composingRef.current = true;
-        }}
-        onCompositionEnd={(event: CompositionEvent<HTMLTextAreaElement>) => {
-          composingRef.current = false;
-          const nextValue = event.currentTarget.value;
-          setValue(nextValue);
-          grade(nextValue, false);
-        }}
-        onChange={onChange}
-        onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-          if (event.nativeEvent.isComposing || event.key === "Process" || composingRef.current) return;
-          if (event.key !== "Enter") return;
-          event.preventDefault();
-          submit();
-        }}
-      />
+    <>
+      <div className="practice-dictation-block">
+        <textarea
+          ref={inputRef}
+          className={className}
+          value={solved ? segment.line : value}
+          rows={1}
+          placeholder={t("practice.dictationPlaceholder")}
+          enterKeyHint="done"
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={t("practice.dictationPlaceholder")}
+          aria-invalid={missed ? true : undefined}
+          readOnly={solved}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={(event: CompositionEvent<HTMLTextAreaElement>) => {
+            composingRef.current = false;
+            const nextValue = event.currentTarget.value;
+            setValue(nextValue);
+            grade(nextValue, false);
+          }}
+          onChange={onChange}
+          onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
+            if (event.nativeEvent.isComposing || event.key === "Process" || composingRef.current) return;
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            submit();
+          }}
+        />
+      </div>
+      <div className="practice-tools">
+        {tools}
+        {!solved && (
+          <button type="button" className="mini-action solid" onClick={submit}>
+            {t("practice.check")}
+          </button>
+        )}
+        {!solved && missed && (
+          <button type="button" className="mini-action" onClick={reset}>
+            {t("practice.clear")}
+          </button>
+        )}
+        {!solved && missed && (
+          <button type="button" className="mini-action" onClick={reset}>
+            {t("practice.tryAgain")}
+          </button>
+        )}
+      </div>
       {missed && result && (
         <ul className="practice-diff">
           {result.matchedWords.map((word, index) => (
@@ -497,24 +521,7 @@ function Dictation({
           ))}
         </ul>
       )}
-      {!solved && (
-        <div className="practice-row">
-          <button type="button" className="mini-action solid" onClick={submit}>
-            {t("practice.check")}
-          </button>
-          {missed && (
-            <button type="button" className="mini-action" onClick={reset}>
-              {t("practice.clear")}
-            </button>
-          )}
-          {missed && (
-            <button type="button" className="mini-action" onClick={reset}>
-              {t("practice.tryAgain")}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 

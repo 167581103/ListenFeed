@@ -2142,9 +2142,10 @@ textarea.practice-input {
   pointer-events: none;
 }
 
-.listening-reveal-tools {
-  display: flex;
-  justify-content: flex-end;
+.practice-dictation-block .practice-input,
+.practice-reveal {
+  box-sizing: border-box;
+  min-height: calc(1.4em + 20px);
 }
 
 .challenge-stage {

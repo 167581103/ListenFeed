@@ -113,11 +113,6 @@ export function ListeningSheet({
         {segment && revealed && (
           <div className="answer">
             <PracticeModeBar mode={mode} onModeChange={onModeChange} />
-            <div className="listening-reveal-tools">
-              <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
-                {isHard ? t("practice.markedHard") : t("practice.markHard")}
-              </button>
-            </div>
             <PracticeSentence
               text={segment.line}
               tokens={segment.tokens}
@@ -126,6 +121,11 @@ export function ListeningSheet({
               activeWordKey={activeWordKey}
               onSelectWord={onSelectWord}
             />
+            <div className="practice-tools">
+              <button type="button" className="practice-chip" aria-pressed={isHard} onClick={onToggleHard}>
+                {isHard ? t("practice.markedHard") : t("practice.markHard")}
+              </button>
+            </div>
             {speaker && <p className="speaker">{speaker}</p>}
             {translation &&
               (translationRevealed ? (

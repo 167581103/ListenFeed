@@ -146,7 +146,15 @@ export function ChallengeStage({
       {solved ? (
         <div className="answer">
           <PracticeModeBar mode={practiceMode} onModeChange={onModeChange} allowBlind={false} />
-          <div className="listening-reveal-tools">
+          <PracticeSentence
+            text={segment.line}
+            tokens={segment.tokens}
+            glossary={glossary}
+            sentenceKey={`challenge-${index}`}
+            activeWordKey={activeWordKey}
+            onSelectWord={onSelectWord}
+          />
+          <div className="practice-tools">
             <button
               type="button"
               className="practice-chip"
@@ -156,14 +164,6 @@ export function ChallengeStage({
               {hardSentences.includes(index) ? t("practice.markedHard") : t("practice.markHard")}
             </button>
           </div>
-          <PracticeSentence
-            text={segment.line}
-            tokens={segment.tokens}
-            glossary={glossary}
-            sentenceKey={`challenge-${index}`}
-            activeWordKey={activeWordKey}
-            onSelectWord={onSelectWord}
-          />
           {speaker && <p className="speaker">{speaker}</p>}
           {translation &&
             (translationOpen ? (
