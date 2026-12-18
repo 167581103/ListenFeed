@@ -108,6 +108,22 @@ export type ParsedTool =
       senseIndex: number;
       spellings: string[];
     }
+  | {
+      name: "revise_vocab";
+      vocabId: string;
+      visibility: Visibility;
+      lemma?: string;
+      reading?: string;
+      pos?: PosCode;
+      homonymId?: number;
+      externalRef?: string | null;
+      sense?: {
+        index: number;
+        gloss?: Partial<Record<"en" | "zh-CN" | "ja", string>>;
+        spellings?: string[];
+      };
+      forms?: { id: string; surface: string }[] | null;
+    }
   | { name: "publish_pool"; visibility: Visibility; tags?: string[] }
   | { name: "archive_card"; externalId: string; visibility: Visibility; autoPublish: boolean };
 
@@ -144,6 +160,8 @@ export function parseToolCall(name: string, raw: unknown): { ok: true; tool: Par
       return parseGetVocabOccurrences(args);
     case "revise_vocab_sense":
       return parseReviseVocabSense(args);
+    case "revise_vocab":
+      return parseReviseVocab(args);
     case "publish_pool":
       return parsePublish(args);
     case "archive_card":
@@ -461,6 +479,58 @@ export function toolCatalog(): unknown[] {
             maxItems: 8,
             items: { type: "string", minLength: 1, maxLength: 40 },
             description: "Full replacement list: the kana reading plus any kanji this sense accepts.",
+          },
+        },
+      },
+    },
+    {
+      name: "revise_vocab",
+      description:
+        "Correct an existing vocabulary entry in place. The vocabId stays the same, so cards keep their reference. lemma, reading, pos, and homonymId are the natural key; changing them updates this row instead of creating another entry. If another entry already has the new key, the call is rejected with VOCAB_CONFLICT. sense.index stays stable: gloss replaces only the locale strings you send (an empty string clears that locale), and spellings replaces that sense's full spelling list. forms replaces the form overrides for the resulting pos, or null clears them. A pos change that leaves stored forms invalid is rejected until forms is sent too. Card glossary copies in the same visibility are updated and published snapshots are rebuilt. This does not change token text or token.reading.",
+      inputSchema: {
+        type: "object",
+        required: ["vocabId", "visibility"],
+        properties: {
+          vocabId: { type: "string", description: "Canonical vocab entry UUID from lookup_vocab or get_card." },
+          visibility: { type: "string", enum: ["public", "private"] },
+          lemma: { type: "string", description: "Dictionary form. Omit to leave it unchanged." },
+          reading: { type: "string", description: "Dictionary-form kana. Send an empty string to clear it. Omit to leave it unchanged." },
+          pos: { type: "string", enum: [...POS_CODES], description: "Part of speech. Omit to leave it unchanged." },
+          homonymId: { type: "integer", minimum: 0, maximum: 99, description: "Disambiguates entries that share lemma, reading, and pos. Omit to leave it unchanged." },
+          externalRef: { type: ["string", "null"], description: "External dictionary id. Null clears it." },
+          sense: {
+            type: "object",
+            required: ["index"],
+            properties: {
+              index: { type: "integer", minimum: 0 },
+              gloss: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  en: { type: "string" },
+                  "zh-CN": { type: "string" },
+                  ja: { type: "string" },
+                },
+              },
+              spellings: {
+                type: "array",
+                minItems: 1,
+                maxItems: 8,
+                items: { type: "string", minLength: 1, maxLength: 40 },
+                description: "Full replacement list for this sense: its kana reading and any kanji it accepts.",
+              },
+            },
+          },
+          forms: {
+            type: ["array", "null"],
+            items: {
+              type: "object",
+              required: ["id", "surface"],
+              properties: {
+                id: { type: "string", enum: [...FORM_IDS] },
+                surface: { type: "string" },
+              },
+            },
           },
         },
       },
@@ -916,6 +986,132 @@ function parseReviseVocabSense(
       visibility,
       senseIndex: args.senseIndex,
       spellings,
+    },
+  };
+}
+
+function parseReviseVocab(
+  args: Record<string, unknown>,
+): { ok: true; tool: ParsedTool } | { ok: false; error: ContractError } {
+  if (typeof args.vocabId !== "string" || !UUID.test(args.vocabId.trim())) {
+    return fail("INVALID_INPUT", "vocabId must be a valid uuid");
+  }
+  const visibility = requiredVisibility(args.visibility);
+  if (!visibility) return fail("INVALID_INPUT", "visibility must be public or private");
+
+  let lemma: string | undefined;
+  if (args.lemma !== undefined) {
+    if (typeof args.lemma !== "string" || args.lemma.trim() === "" || [...args.lemma.trim()].length > 80) {
+      return fail("INVALID_INPUT", "lemma must be a non-empty string up to 80 characters");
+    }
+    lemma = args.lemma.trim();
+  }
+  let reading: string | undefined;
+  if (args.reading !== undefined) {
+    if (typeof args.reading !== "string" || [...args.reading.trim()].length > 80) {
+      return fail("INVALID_INPUT", "reading must be a string up to 80 characters");
+    }
+    reading = args.reading.trim();
+  }
+  let pos: PosCode | undefined;
+  if (args.pos !== undefined) {
+    if (!isPosCode(args.pos)) return fail("INVALID_INPUT", `pos must be one of ${POS_CODES.join(", ")}`);
+    pos = args.pos;
+  }
+  let homonymId: number | undefined;
+  if (args.homonymId !== undefined) {
+    if (typeof args.homonymId !== "number" || !Number.isInteger(args.homonymId) || args.homonymId < 0 || args.homonymId > 99) {
+      return fail("INVALID_INPUT", "homonymId must be an integer between 0 and 99");
+    }
+    homonymId = args.homonymId;
+  }
+  let externalRef: string | null | undefined;
+  if (args.externalRef !== undefined) {
+    if (args.externalRef === null) externalRef = null;
+    else if (typeof args.externalRef !== "string" || args.externalRef.trim() === "" || args.externalRef.trim().length > 200) {
+      return fail("INVALID_INPUT", "externalRef must be a non-empty string up to 200 characters, or null");
+    } else externalRef = args.externalRef.trim();
+  }
+
+  let sense: Extract<ParsedTool, { name: "revise_vocab" }>["sense"];
+  if (args.sense !== undefined) {
+    const row = asObject(args.sense);
+    if (!row || typeof row.index !== "number" || !Number.isInteger(row.index) || row.index < 0) {
+      return fail("INVALID_INPUT", "sense.index must be a non-negative integer");
+    }
+    let gloss: Partial<Record<"en" | "zh-CN" | "ja", string>> | undefined;
+    if (row.gloss !== undefined) {
+      const glossRow = asObject(row.gloss);
+      if (!glossRow) return fail("INVALID_INPUT", "sense.gloss must be an object");
+      gloss = {};
+      for (const locale of ["en", "zh-CN", "ja"] as const) {
+        if (glossRow[locale] === undefined) continue;
+        if (typeof glossRow[locale] !== "string" || [...String(glossRow[locale]).trim()].length > 400) {
+          return fail("INVALID_INPUT", `sense.gloss.${locale} must be a string up to 400 characters`);
+        }
+        gloss[locale] = String(glossRow[locale]).trim();
+      }
+      if (Object.keys(gloss).length === 0) return fail("INVALID_INPUT", "sense.gloss must include en, zh-CN, or ja");
+    }
+    let spellings: string[] | undefined;
+    if (row.spellings !== undefined) {
+      if (!Array.isArray(row.spellings) || row.spellings.length < 1 || row.spellings.length > 8) {
+        return fail("INVALID_INPUT", "sense.spellings must list the kana reading and any kanji this sense accepts");
+      }
+      spellings = [];
+      for (const [index, item] of row.spellings.entries()) {
+        if (typeof item !== "string" || item.trim() === "" || [...item.trim()].length > 40) {
+          return fail("INVALID_INPUT", `sense.spellings.${index} must be a non-empty string up to 40 characters`);
+        }
+        const spelling = item.trim();
+        if (!spellings.includes(spelling)) spellings.push(spelling);
+      }
+    }
+    if (!gloss && !spellings) return fail("INVALID_INPUT", "sense needs gloss or spellings");
+    sense = { index: row.index, ...(gloss ? { gloss } : {}), ...(spellings ? { spellings } : {}) };
+  }
+
+  let forms: { id: string; surface: string }[] | null | undefined;
+  if (args.forms !== undefined) {
+    if (args.forms === null) forms = null;
+    else if (!Array.isArray(args.forms)) return fail("INVALID_INPUT", "forms must be an array or null");
+    else {
+      forms = [];
+      for (const [index, item] of args.forms.entries()) {
+        const row = asObject(item);
+        if (!row || typeof row.id !== "string" || typeof row.surface !== "string" || row.surface.trim() === "") {
+          return fail("INVALID_INPUT", `forms.${index} must have id and surface`);
+        }
+        forms.push({ id: row.id, surface: row.surface.trim() });
+      }
+    }
+  }
+
+  if (
+    lemma === undefined &&
+    reading === undefined &&
+    pos === undefined &&
+    homonymId === undefined &&
+    externalRef === undefined &&
+    sense === undefined &&
+    forms === undefined
+  ) {
+    return fail("INVALID_INPUT", "provide a field to change");
+  }
+
+  return {
+    ok: true,
+    tool: {
+      name: "revise_vocab",
+      vocabId: args.vocabId.trim().toLowerCase(),
+      visibility,
+      ...(lemma !== undefined ? { lemma } : {}),
+      ...(reading !== undefined ? { reading } : {}),
+      ...(pos !== undefined ? { pos } : {}),
+      ...(homonymId !== undefined ? { homonymId } : {}),
+      ...(externalRef !== undefined ? { externalRef } : {}),
+      ...(sense !== undefined ? { sense } : {}),
+      ...(forms !== undefined ? { forms } : {}),
     },
   };
 }

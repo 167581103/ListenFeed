@@ -411,6 +411,96 @@ export function replaceSenseSpellings(
   );
 }
 
+export function replaceSenseGloss(
+  senses: readonly GlossarySense[],
+  senseIndex: number,
+  gloss: Partial<Record<Locale, string>>,
+): GlossarySense[] | null {
+  if (!Number.isInteger(senseIndex) || senseIndex < 0 || senseIndex >= senses.length) return null;
+  const current = senses[senseIndex];
+  const base = glossOf(current);
+  const merged: Partial<Record<Locale, string>> = typeof base === "string" ? {} : { ...base };
+  if (typeof base === "string" && base.trim() !== "") merged.en = base;
+  for (const [locale, text] of Object.entries(gloss) as [Locale, string][]) {
+    if (text.trim() === "") delete merged[locale];
+    else merged[locale] = text.trim();
+  }
+  if (!Object.values(merged).some((text) => typeof text === "string" && text.trim() !== "")) return null;
+  const next = withWriting(merged, writingOf(current));
+  return senses.map((sense, index) => (index === senseIndex ? next : cloneSense(sense)));
+}
+
+export function parseFormOverrides(
+  value: unknown,
+  pos: PosCode,
+): { ok: true; forms: FormOverride[] } | { ok: false; message: string } {
+  if (value == null) return { ok: true, forms: [] };
+  if (!Array.isArray(value)) return { ok: false, message: "forms must be an array" };
+  const allowed = new Set<FormId>(allowedFormIdsForPos(pos));
+  const forms: FormOverride[] = [];
+  const seen = new Set<FormId>();
+  for (const [index, item] of value.entries()) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { ok: false, message: `forms.${index} must be an object` };
+    }
+    const row = item as Record<string, unknown>;
+    if (!isFormId(row.id) || !allowed.has(row.id)) {
+      return { ok: false, message: `forms.${index}.id is not valid for pos "${pos}"` };
+    }
+    if (seen.has(row.id)) return { ok: false, message: `duplicate form id "${row.id}"` };
+    if (typeof row.surface !== "string" || row.surface.trim() === "" || [...row.surface.trim()].length > 80) {
+      return { ok: false, message: `forms.${index}.surface must be a non-empty string up to 80 characters` };
+    }
+    seen.add(row.id);
+    forms.push({ id: row.id, surface: row.surface.trim() });
+  }
+  return { ok: true, forms };
+}
+
+export function patchGlossaryVocab(
+  glossary: GlossaryMap,
+  vocabId: string,
+  patch: {
+    lemma: string;
+    reading: string;
+    pos: PosCode;
+    homonymId: number;
+    key: string;
+    senses: readonly GlossarySense[];
+    forms?: FormOverride[];
+    externalRef?: string;
+  },
+): { glossary: GlossaryMap; refs: string[] } {
+  const refs: string[] = [];
+  let changed = false;
+  const next: GlossaryMap = {};
+  for (const [ref, entry] of Object.entries(glossary)) {
+    if (entry.vocabId !== vocabId) {
+      next[ref] = entry;
+      continue;
+    }
+    changed = true;
+    refs.push(ref);
+    const updated: GlossaryEntry = {
+      ...entry,
+      lemma: patch.lemma,
+      pos: patch.pos,
+      senses: patch.senses.map((sense) => cloneSense(sense)),
+      key: patch.key,
+    };
+    if (patch.reading !== "") updated.reading = patch.reading;
+    else delete updated.reading;
+    if (patch.homonymId > 0) updated.homonymId = patch.homonymId;
+    else delete updated.homonymId;
+    if (patch.forms && patch.forms.length > 0) updated.forms = patch.forms.map((item) => ({ ...item }));
+    else delete updated.forms;
+    if (patch.externalRef) updated.externalRef = patch.externalRef;
+    else delete updated.externalRef;
+    next[ref] = updated;
+  }
+  return { glossary: changed ? next : glossary, refs };
+}
+
 export function patchGlossarySpellings(
   glossary: GlossaryMap,
   vocabId: string,

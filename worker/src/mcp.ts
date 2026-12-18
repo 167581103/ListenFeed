@@ -5,7 +5,7 @@ import { archiveCard, createAudioUpload, createPool, deletePool, getCard, listPo
 import { createSql } from "./db";
 import { ApiError } from "./errors";
 import { json, readJson, withCors } from "./http";
-import { getVocabOccurrencesMcp, lookupVocab, reviseVocabSenseMcp } from "./vocab";
+import { getVocabOccurrencesMcp, lookupVocab, reviseVocabMcp, reviseVocabSenseMcp } from "./vocab";
 
 type Rpc = { jsonrpc?: string; id?: unknown; method?: string; params?: unknown };
 
@@ -94,6 +94,8 @@ async function dispatch(env: Env, sql: ReturnType<typeof createSql>, actor: Awai
       return getVocabOccurrencesMcp(sql, actor, tool);
     case "revise_vocab_sense":
       return reviseVocabSenseMcp(env, sql, actor, tool);
+    case "revise_vocab":
+      return reviseVocabMcp(env, sql, actor, tool);
     case "publish_pool":
       return publishPool(env, sql, actor, tool.visibility, tool.tags);
     case "archive_card":

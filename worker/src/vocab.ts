@@ -6,6 +6,7 @@ import {
 } from "../../lib/vocab-occurrences";
 import {
   lookupVocabEntries,
+  reviseVocabEntry,
   reviseVocabSense,
   syncGlossaryToRegistry,
   VocabSyncError,
@@ -21,7 +22,8 @@ import { resolveAudioEndpoint } from "./private";
 
 type LookupVocabTool = Extract<ParsedTool, { name: "lookup_vocab" }>;
 type OccurrencesTool = Extract<ParsedTool, { name: "get_vocab_occurrences" }>;
-type ReviseVocabTool = Extract<ParsedTool, { name: "revise_vocab_sense" }>;
+type ReviseVocabSenseTool = Extract<ParsedTool, { name: "revise_vocab_sense" }>;
+type ReviseVocabTool = Extract<ParsedTool, { name: "revise_vocab" }>;
 type UpsertTool = Extract<ParsedTool, { name: "upsert_card" }>;
 
 const VOCAB_OCCURRENCES_PATH = /^\/vocab\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/occurrences$/i;
@@ -74,7 +76,7 @@ export async function getVocabOccurrencesMcp(sql: Sql, actor: Actor, tool: Occur
   return result;
 }
 
-export async function reviseVocabSenseMcp(env: Env, sql: Sql, actor: Actor, tool: ReviseVocabTool) {
+export async function reviseVocabSenseMcp(env: Env, sql: Sql, actor: Actor, tool: ReviseVocabSenseTool) {
   if (tool.visibility === "private") requireScope(actor, "private:write");
   else requireScope(actor, "public:publish");
   const ownerId = tool.visibility === "private" ? actor.id : null;
@@ -85,6 +87,33 @@ export async function reviseVocabSenseMcp(env: Env, sql: Sql, actor: Actor, tool
       vocabId: tool.vocabId,
       senseIndex: tool.senseIndex,
       spellings: tool.spellings,
+    });
+    const rebuilt = revised.cards.length > 0 ? await rebuildScope(env, sql, { visibility: tool.visibility, ownerId }) : [];
+    return { ...revised, rebuilt: rebuilt.map((entry) => entry.prefix) };
+  } catch (error) {
+    if (error instanceof VocabSyncError) {
+      throw new ApiError(error.status, error.code, error.message, error.details);
+    }
+    throw error;
+  }
+}
+
+export async function reviseVocabMcp(env: Env, sql: Sql, actor: Actor, tool: ReviseVocabTool) {
+  if (tool.visibility === "private") requireScope(actor, "private:write");
+  else requireScope(actor, "public:publish");
+  const ownerId = tool.visibility === "private" ? actor.id : null;
+  try {
+    const revised = await reviseVocabEntry(asVocabDb(sql), {
+      visibility: tool.visibility,
+      ownerId,
+      vocabId: tool.vocabId,
+      lemma: tool.lemma,
+      reading: tool.reading,
+      pos: tool.pos,
+      homonymId: tool.homonymId,
+      externalRef: tool.externalRef,
+      sense: tool.sense,
+      forms: tool.forms,
     });
     const rebuilt = revised.cards.length > 0 ? await rebuildScope(env, sql, { visibility: tool.visibility, ownerId }) : [];
     return { ...revised, rebuilt: rebuilt.map((entry) => entry.prefix) };

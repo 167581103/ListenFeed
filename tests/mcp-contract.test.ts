@@ -371,7 +371,35 @@ test("revise_vocab_sense replaces one sense spellings list", () => {
   );
 });
 
-test("delete_pool validates visibility and slug and toolCatalog exposes all 12 tools", () => {
+test("revise_vocab updates identity fields without minting a new entry", () => {
+  const parsed = parseToolCall("revise_vocab", {
+    vocabId: "11111111-1111-4111-8111-111111111111",
+    visibility: "private",
+    pos: "noun",
+    homonymId: 1,
+    sense: { index: 0, gloss: { "zh-CN": "山间" }, spellings: ["やまあい", "山間"] },
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok && parsed.tool.name === "revise_vocab") {
+    assert.equal(parsed.tool.pos, "noun");
+    assert.equal(parsed.tool.homonymId, 1);
+    assert.equal(parsed.tool.sense?.index, 0);
+  }
+  assert.equal(
+    parseToolCall("revise_vocab", { vocabId: "11111111-1111-4111-8111-111111111111", visibility: "private" }).ok,
+    false,
+  );
+  assert.equal(
+    parseToolCall("revise_vocab", {
+      vocabId: "11111111-1111-4111-8111-111111111111",
+      visibility: "private",
+      pos: "not-a-pos",
+    }).ok,
+    false,
+  );
+});
+
+test("delete_pool validates visibility and slug and toolCatalog exposes all 13 tools", () => {
   const del = parseToolCall("delete_pool", { visibility: "private", slug: "old-pool" });
   assert.equal(del.ok, true);
   if (del.ok && del.tool.name === "delete_pool") {
@@ -393,6 +421,7 @@ test("delete_pool validates visibility and slug and toolCatalog exposes all 12 t
     "lookup_vocab",
     "get_vocab_occurrences",
     "revise_vocab_sense",
+    "revise_vocab",
     "publish_pool",
     "archive_card",
   ]);

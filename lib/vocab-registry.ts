@@ -1,14 +1,18 @@
 import type { TranscriptLine } from "./feed-types";
 import {
+  allowedFormIdsForPos,
   deriveVocabKey,
   glossarySpellingsRequired,
   mergeFormOverrides,
   mergeVocabSenses,
   normalizeHomonymId,
   normalizeLanguageCode,
+  parseFormOverrides,
   parseSenseSpellings,
   patchGlossarySpellings,
+  patchGlossaryVocab,
   remapTokensSenseIndex,
+  replaceSenseGloss,
   replaceSenseSpellings,
   senseSpellings,
   type FormOverride,
@@ -644,6 +648,278 @@ export async function reviseVocabSense(
     spellings: parsed.spellings,
     previousSpellings,
     cards,
+  };
+}
+
+export async function reviseVocabEntry(
+  db: VocabDb,
+  params: {
+    visibility: VocabVisibility;
+    ownerId: string | null;
+    vocabId: string;
+    lemma?: string;
+    reading?: string;
+    pos?: PosCode;
+    homonymId?: number;
+    externalRef?: string | null;
+    sense?: {
+      index: number;
+      gloss?: Partial<Record<"en" | "zh-CN" | "ja", string>>;
+      spellings?: string[];
+    };
+    forms?: { id: string; surface: string }[] | null;
+  },
+): Promise<{
+  vocabId: string;
+  previous: { lemma: string; reading: string; pos: PosCode; homonymId: number; key: string };
+  lemma: string;
+  reading: string;
+  pos: PosCode;
+  homonymId: number;
+  key: string;
+  externalRef?: string;
+  forms?: FormOverride[];
+  senses: GlossarySense[];
+  cards: { externalId: string | null; refs: string[] }[];
+  spellingsNeedReview: number[];
+}> {
+  const found = await db.query(
+    `SELECT id, visibility, owner_id, language, lemma, reading, pos, homonym_id, canonical_key,
+            senses, forms, external_ref
+       FROM vocab_entries
+      WHERE id = $1::uuid
+        AND visibility = $2
+        AND owner_id IS NOT DISTINCT FROM $3::uuid`,
+    [params.vocabId, params.visibility, params.ownerId],
+  );
+  const current = parseVocabRow(found[0] ?? {});
+  if (!current || current.id !== params.vocabId) {
+    throw new VocabSyncError(404, "NOT_FOUND", "Vocabulary entry not found", { vocabId: params.vocabId });
+  }
+
+  const lemma = params.lemma ?? current.lemma;
+  const reading = params.reading ?? current.reading;
+  const pos = params.pos ?? current.pos;
+  const homonymId = params.homonymId ?? current.homonymId;
+  const externalRef = params.externalRef === undefined ? current.externalRef : params.externalRef ?? undefined;
+  let senses = current.senses.map((sense) => (typeof sense === "string" ? sense : { ...sense }));
+  let forms = current.forms;
+
+  if (params.sense) {
+    if (params.sense.gloss) {
+      if (params.sense.index < 0 || params.sense.index >= senses.length) {
+        throw new VocabSyncError(400, "INVALID_SENSE_INDEX", "senseIndex is outside this entry's senses", {
+          vocabId: current.id,
+          senseIndex: params.sense.index,
+          senseCount: current.senses.length,
+        });
+      }
+      const glossed = replaceSenseGloss(senses, params.sense.index, params.sense.gloss);
+      if (!glossed) {
+        throw new VocabSyncError(400, "INVALID_SENSE", "a sense must keep at least one gloss", {
+          vocabId: current.id,
+          senseIndex: params.sense.index,
+        });
+      }
+      senses = glossed;
+    }
+    if (params.sense.spellings) {
+      const parsed = parseSenseSpellings(params.sense.spellings, reading || undefined);
+      if (!parsed.ok) {
+        throw new VocabSyncError(400, "INVALID_SPELLINGS", parsed.message, {
+          vocabId: current.id,
+          lemma,
+          reading,
+          senseIndex: params.sense.index,
+        });
+      }
+      const replaced = replaceSenseSpellings(senses, params.sense.index, parsed.spellings);
+      if (!replaced) {
+        throw new VocabSyncError(400, "INVALID_SENSE_INDEX", "senseIndex is outside this entry's senses", {
+          vocabId: current.id,
+          senseIndex: params.sense.index,
+          senseCount: senses.length,
+        });
+      }
+      senses = replaced;
+    } else if (!params.sense.gloss) {
+      throw new VocabSyncError(400, "INVALID_SENSE", "sense needs gloss or spellings", {
+        vocabId: current.id,
+        senseIndex: params.sense.index,
+      });
+    }
+  }
+
+  if (params.forms !== undefined) {
+    if (params.forms === null) {
+      forms = undefined;
+    } else {
+      const parsedForms = parseFormOverrides(params.forms, pos);
+      if (!parsedForms.ok) {
+        throw new VocabSyncError(400, "INVALID_FORMS", parsedForms.message, { vocabId: current.id, pos });
+      }
+      forms = parsedForms.forms.length > 0 ? parsedForms.forms : undefined;
+    }
+  } else {
+    const allowedForms = new Set(allowedFormIdsForPos(pos));
+    const illegalForms = (forms ?? []).filter((item) => !allowedForms.has(item.id));
+    if (illegalForms.length > 0) {
+      throw new VocabSyncError(400, "INVALID_FORMS", `forms are not valid for pos "${pos}"`, {
+        vocabId: current.id,
+        pos,
+        forms: illegalForms.map((item) => item.id),
+      });
+    }
+  }
+
+  const key = deriveVocabKey(current.language, { lemma, reading, pos, homonymId }, { ignoreExistingKey: true });
+  const identityChanged =
+    lemma !== current.lemma || reading !== current.reading || pos !== current.pos || homonymId !== current.homonymId;
+  if (identityChanged) {
+    const conflict = await db.query(
+      `SELECT id FROM vocab_entries
+        WHERE visibility = $1
+          AND owner_id IS NOT DISTINCT FROM $2::uuid
+          AND language = $3
+          AND lemma = $4
+          AND reading = $5
+          AND pos = $6
+          AND homonym_id = $7
+          AND id <> $8::uuid`,
+      [params.visibility, params.ownerId, current.language, lemma, reading, pos, homonymId, current.id],
+    );
+    const otherId = typeof conflict[0]?.id === "string" ? conflict[0].id : "";
+    if (otherId !== "") {
+      throw new VocabSyncError(409, "VOCAB_CONFLICT", "another vocabulary entry already uses this lemma, reading, pos, and homonymId", {
+        vocabId: current.id,
+        conflictVocabId: otherId,
+        lemma,
+        reading,
+        pos,
+        homonymId,
+      });
+    }
+  }
+
+  const updated: VocabEntryRow = {
+    ...current,
+    lemma,
+    reading,
+    pos,
+    homonymId,
+    canonicalKey: key,
+    senses,
+    forms,
+    externalRef,
+  };
+  await db.query(
+    `UPDATE vocab_entries
+        SET lemma = $2,
+            reading = $3,
+            pos = $4,
+            homonym_id = $5,
+            canonical_key = $6,
+            senses = $7::jsonb,
+            forms = $8::jsonb,
+            external_ref = $9,
+            updated_at = now()
+      WHERE id = $1::uuid`,
+    [
+      current.id,
+      lemma,
+      reading,
+      pos,
+      homonymId,
+      key,
+      JSON.stringify(senses),
+      forms && forms.length > 0 ? JSON.stringify(forms) : null,
+      externalRef ?? null,
+    ],
+  );
+
+  if (current.reading !== reading && current.reading !== "" && current.reading !== lemma) {
+    await db.query(`DELETE FROM vocab_aliases WHERE vocab_id = $1::uuid AND alias_text = $2`, [current.id, current.reading]);
+  }
+  if (reading !== current.reading && reading !== "" && reading !== lemma) {
+    await insertVocabAliasesBatch(db, [
+      {
+        vocabId: current.id,
+        visibility: current.visibility,
+        ownerId: current.ownerId,
+        language: current.language,
+        text: reading,
+        kind: "kana",
+      },
+    ]);
+  }
+  if (params.sense?.spellings) {
+    await replaceSpellingAliases(db, updated, senseSpellings(current.senses[params.sense.index]), params.sense.spellings);
+  }
+
+  const spellingsNeedReview = senses.flatMap((sense, index) => {
+    const spellings = senseSpellings(sense);
+    if (spellings.length === 0) return [];
+    const parsed = parseSenseSpellings(spellings, reading || undefined);
+    return parsed.ok ? [] : [index];
+  });
+
+  const cardRows = await db.query(
+    `SELECT id, external_id, glossary
+       FROM feed_items
+      WHERE visibility = $1
+        AND owner_id IS NOT DISTINCT FROM $2::uuid
+        AND glossary IS NOT NULL
+        AND EXISTS (
+          SELECT 1
+            FROM jsonb_each(glossary) AS entry(ref, value)
+           WHERE entry.value->>'vocabId' = $3
+        )`,
+    [params.visibility, params.ownerId, current.id],
+  );
+  const cards: { externalId: string | null; refs: string[] }[] = [];
+  for (const row of cardRows) {
+    const glossary = asGlossaryMap(row.glossary);
+    if (!glossary || typeof row.id !== "string") continue;
+    const patched = patchGlossaryVocab(glossary, current.id, {
+      lemma,
+      reading,
+      pos,
+      homonymId,
+      key,
+      senses,
+      forms,
+      externalRef,
+    });
+    if (patched.refs.length === 0) continue;
+    await db.query(`UPDATE feed_items SET glossary = $2::jsonb, updated_at = now() WHERE id = $1::uuid`, [
+      row.id,
+      JSON.stringify(patched.glossary),
+    ]);
+    cards.push({
+      externalId: typeof row.external_id === "string" ? row.external_id : null,
+      refs: patched.refs,
+    });
+  }
+
+  return {
+    vocabId: current.id,
+    previous: {
+      lemma: current.lemma,
+      reading: current.reading,
+      pos: current.pos,
+      homonymId: current.homonymId,
+      key: current.canonicalKey,
+    },
+    lemma,
+    reading,
+    pos,
+    homonymId,
+    key,
+    ...(externalRef ? { externalRef } : {}),
+    ...(forms && forms.length > 0 ? { forms } : {}),
+    senses,
+    cards,
+    spellingsNeedReview,
   };
 }
 

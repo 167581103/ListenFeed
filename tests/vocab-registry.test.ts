@@ -3,6 +3,7 @@ import test from "node:test";
 import { parseToolCall } from "../lib/mcp-contract";
 import {
   lookupVocabEntries,
+  reviseVocabEntry,
   reviseVocabSense,
   syncGlossaryToRegistry,
   VocabSyncError,
@@ -658,4 +659,89 @@ test("reviseVocabSense replaces stored spellings and patches card glossary copie
       }),
     (error: unknown) => error instanceof VocabSyncError && error.code === "INVALID_SPELLINGS",
   );
+});
+
+test("reviseVocabEntry changes pos on the same vocabId and patches card copies", async () => {
+  const vocabId = "00000000-0000-4000-8000-00000000007a";
+  const conflictId = "00000000-0000-4000-8000-00000000007b";
+  let pos = "adverb";
+  const glossary = {
+    yama: {
+      lemma: "山あい",
+      reading: "やまあい",
+      pos: "adverb",
+      vocabId,
+      key: "ja:山あい:やまあい:adverb",
+      senses: [{ "zh-CN": "山间", spellings: ["やまあい", "山間"] }],
+    },
+  };
+  const cards = [{ id: "card-1", external_id: "togakushi", glossary }];
+  const db: VocabDb = {
+    async query(text, params = []) {
+      const sql = text.replace(/\s+/g, " ").trim();
+      if (sql.includes("id <>")) {
+        return Number(params[6]) === 0 ? [{ id: conflictId }] : [];
+      }
+      if (sql.includes("FROM vocab_entries")) {
+        if (params[0] !== vocabId || params[2] !== OWNER_A) return [];
+        return [
+          {
+            id: vocabId,
+            visibility: "private",
+            owner_id: OWNER_A,
+            language: "ja",
+            lemma: "山あい",
+            reading: "やまあい",
+            pos,
+            homonym_id: 0,
+            canonical_key: `ja:山あい:やまあい:${pos}`,
+            senses: [{ "zh-CN": "山间", spellings: ["やまあい", "山間"] }],
+            forms: null,
+            external_ref: null,
+          },
+        ];
+      }
+      if (sql.startsWith("UPDATE vocab_entries")) {
+        pos = String(params[3]);
+        return [];
+      }
+      if (sql.includes("FROM feed_items")) {
+        return cards.map((card) => ({ id: card.id, external_id: card.external_id, glossary: card.glossary }));
+      }
+      if (sql.startsWith("UPDATE feed_items")) {
+        const card = cards.find((item) => item.id === params[0]);
+        if (card) card.glossary = JSON.parse(String(params[1]));
+        return [];
+      }
+      throw new Error(sql);
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      reviseVocabEntry(db, {
+        visibility: "private",
+        ownerId: OWNER_A,
+        vocabId,
+        pos: "noun",
+      }),
+    (error: unknown) => error instanceof VocabSyncError && error.code === "VOCAB_CONFLICT",
+  );
+
+  const revised = await reviseVocabEntry(db, {
+    visibility: "private",
+    ownerId: OWNER_A,
+    vocabId,
+    pos: "noun",
+    homonymId: 1,
+  });
+  assert.equal(revised.vocabId, vocabId);
+  assert.equal(revised.previous.pos, "adverb");
+  assert.equal(revised.pos, "noun");
+  assert.equal(revised.homonymId, 1);
+  assert.equal(revised.key, "ja:山あい:やまあい:noun#1");
+  assert.equal(cards[0]?.glossary.yama.pos, "noun");
+  assert.equal(cards[0]?.glossary.yama.vocabId, vocabId);
+  assert.equal(cards[0]?.glossary.yama.homonymId, 1);
+  assert.equal(pos, "noun");
 });
